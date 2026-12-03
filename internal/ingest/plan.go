@@ -138,7 +138,9 @@ func SightJob(onBoard *model.NormalizedJob, matched bool) proven.JobSighting {
 	if matched {
 		return proven.JobSightingMatched
 	}
-	if jsTrim(onBoard.Description) != "" {
+	// A title the classifier rejects needs no description to be judged, and
+	// adapters may skip loading one for it (Workday does).
+	if jsTrim(onBoard.Description) != "" || !classify.PassesInternshipTitleGate(onBoard.Title) {
 		return proven.JobSightingRejected
 	}
 	return proven.JobSightingUnverified
@@ -170,7 +172,9 @@ func PlanCompanyRun(in PlanInput) CompanyRunPlan {
 		if classify.IsTechInternship(j.Title, j.Description) {
 			filtered = append(filtered, j)
 		}
-		if jsTrim(j.Description) == "" {
+		// Only a description the classifier could use counts as missing:
+		// adapters skip loading descriptions for titles it rejects outright.
+		if jsTrim(j.Description) == "" && classify.PassesInternshipTitleGate(j.Title) {
 			descriptionMissing++
 		}
 	}

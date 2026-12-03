@@ -31,17 +31,20 @@ func TestSightingAndRetirement(t *testing.T) {
 		t.Error("#24: gone posting is retired")
 	}
 	cases := []struct {
+		title   string
 		desc    string
 		matched bool
 		want    proven.JobSighting
 	}{
-		{"SWE intern", true, proven.JobSightingMatched},
-		{"Senior engineer", false, proven.JobSightingRejected},
-		{"  ", false, proven.JobSightingUnverified},
+		{"Software Engineering Intern", "SWE intern", true, proven.JobSightingMatched},
+		{"Software Engineering Intern", "Senior engineer", false, proven.JobSightingRejected},
+		{"Software Engineering Intern", "  ", false, proven.JobSightingUnverified},
+		// A title the classifier rejects is judged without a description.
+		{"Senior Staff Engineer", "", false, proven.JobSightingRejected},
 	}
 	for _, c := range cases {
-		if got := SightJob(&model.NormalizedJob{Description: c.desc}, c.matched); got != c.want {
-			t.Errorf("SightJob(%q, %v) = %v, want %v", c.desc, c.matched, got, c.want)
+		if got := SightJob(&model.NormalizedJob{Title: c.title, Description: c.desc}, c.matched); got != c.want {
+			t.Errorf("SightJob(%q, %q, %v) = %v, want %v", c.title, c.desc, c.matched, got, c.want)
 		}
 	}
 	if proven.ShouldRetireJob(proven.BoardRunListed, 0, proven.JobSightingUnverified) {

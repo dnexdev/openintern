@@ -136,6 +136,9 @@ func TestFixturesMatchTypeScript(t *testing.T) {
 				rt.byKey[key] = append(rt.byKey[key], r)
 			}
 			ctx := withoutPacing(fetch.WithRoundTripper(context.Background(), rt))
+			// The goldens were recorded before the Workday adapter learned to
+			// skip details of titles the classifier rejects (workday_test.go).
+			ctx = withAllWorkdayDetails(ctx)
 			jobs, err := Fetch(ctx, fx.ATS, fx.Token)
 
 			goldenRaw, rerr := os.ReadFile(filepath.Join("testdata/fixtures", name+".golden.json"))

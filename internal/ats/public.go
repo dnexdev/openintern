@@ -6,10 +6,12 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/dnexdev/openintern/internal/classify"
 	"github.com/dnexdev/openintern/internal/fetch"
 	"github.com/dnexdev/openintern/internal/htmlx"
 	"github.com/dnexdev/openintern/internal/model"
 	"github.com/dnexdev/openintern/internal/safedate"
+	"github.com/dnexdev/openintern/internal/state/jsjson"
 )
 
 // jsDate is `v ? new Date(v) : null` followed by the safeDate range check
@@ -406,12 +408,21 @@ func fetchWorkday(ctx context.Context, token string) ([]model.NormalizedJob, err
 	if !ok {
 		return nil, errorf("Invalid workday board_token (want tenant|wdN|site): %s", token)
 	}
+	// Workday rate-limits per client across all tenants, so only a few boards
+	// are read at once however many companies ingest runs in parallel.
+	select {
+	case workdaySlots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-workdaySlots }()
 	listURL := WorkdayJobsURL(board)
 	const limit = 20
 	var postings []any
 	total := -1
 	for offset := 0; total < 0 || offset < total; offset += limit {
-		page, err := postJSON(ctx, listURL, jsObject("appliedFacets", jsObject(), "limit", limit, "offset", offset, "searchText", ""))
+		page, err := getJSON(ctx, listURL, fetch.Options{Method: "POST", Attempts: workdayAttempts,
+			Body: string(jsjson.Marshal(jsObject("appliedFacets", jsObject(), "limit", limit, "offset", offset, "searchText", "")))})
 		if err != nil {
 			return nil, err
 		}
@@ -439,7 +450,14 @@ func fetchWorkday(ctx context.Context, token string) ([]model.NormalizedJob, err
 		if !isStr {
 			return fallback, nil
 		}
-		detail, err := getJSON(ctx, WorkdayDetailURL(board, pathStr), fetch.Options{})
+		// The classifier rejects this title before it reads a description, so
+		// the detail request (one per posting, thousands on big boards) is
+		// skipped. Only the external id differs from a fetched detail, and no
+		// stored job can carry it: only classified jobs are stored.
+		if !allWorkdayDetails(ctx) && !classify.PassesInternshipTitleGate(textOr(get(p, "title"), "Untitled")) {
+			return fallback, nil
+		}
+		detail, err := getJSON(ctx, WorkdayDetailURL(board, pathStr), fetch.Options{Attempts: workdayAttempts})
 		if err != nil {
 			if ctx.Err() != nil {
 				return workdayDetail{}, ctx.Err()
@@ -508,6 +526,13 @@ func fetchWorkday(ctx context.Context, token string) ([]model.NormalizedJob, err
 	}
 	return out, nil
 }
+
+// workdaySlots bounds how many Workday boards are fetched at once.
+var workdaySlots = make(chan struct{}, 2)
+
+// workdayAttempts: Workday answers bursts with 429 and a short Retry-After,
+// so its requests get two more tries than the default.
+const workdayAttempts = 5
 
 // jsTotal turns a JSON total into an integer bound for `offset < total`.
 func jsTotal(n float64) int {

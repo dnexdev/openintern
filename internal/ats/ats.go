@@ -183,6 +183,19 @@ func withoutPacing(ctx context.Context) context.Context {
 	return context.WithValue(ctx, noPacingKey{}, true)
 }
 
+type allWorkdayDetailsKey struct{}
+
+// withAllWorkdayDetails makes the Workday adapter load every posting's
+// details, as the TypeScript adapter did (fixture parity tests).
+func withAllWorkdayDetails(ctx context.Context) context.Context {
+	return context.WithValue(ctx, allWorkdayDetailsKey{}, true)
+}
+
+func allWorkdayDetails(ctx context.Context) bool {
+	on, _ := ctx.Value(allWorkdayDetailsKey{}).(bool)
+	return on
+}
+
 // pause is the TypeScript sleep(ms) between pages.
 func pause(ctx context.Context, d time.Duration) error {
 	if off, _ := ctx.Value(noPacingKey{}).(bool); off {

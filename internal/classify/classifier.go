@@ -36,12 +36,19 @@ var (
 	afterInternRE      = regexp.MustCompile(`(?i)\b(?:intern|internship|co-?op|coop|apprentice)[^.]{0,40}\b(20\d{2})\b`)
 )
 
+// PassesInternshipTitleGate is the title-only first step of IsTechInternship:
+// when it is false, IsTechInternship is false whatever the description says.
+// Adapters use it to skip fetching descriptions they would throw away.
+func PassesInternshipTitleGate(title string) bool {
+	return internshipTitleRE.MatchString(title) && !excludeSeniorityRE.MatchString(title) &&
+		!(excludeManagerRE.MatchString(title) && !allowedManagerRE.MatchString(title)) &&
+		!negativeDomainRE.MatchString(title)
+}
+
 // IsTechInternship reports whether a title has an internship signal and maps
 // to at least one supported technical role.
 func IsTechInternship(title string, description ...string) bool {
-	if !internshipTitleRE.MatchString(title) || excludeSeniorityRE.MatchString(title) ||
-		(excludeManagerRE.MatchString(title) && !allowedManagerRE.MatchString(title)) ||
-		negativeDomainRE.MatchString(title) {
+	if !PassesInternshipTitleGate(title) {
 		return false
 	}
 	if len(ExtractRoles(title)) > 0 {
