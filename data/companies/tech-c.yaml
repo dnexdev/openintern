@@ -61,8 +61,8 @@ companies:
     active: true
   - name: Hightouch
     slug: hightouch
-    ats: greenhouse
-    board_token: hightouch
+    ats: ashby
+    board_token: hightouch-inc
     website_url: https://hightouch.com
     active: true
   - name: Merge
@@ -99,7 +99,8 @@ companies:
     ats: ashby
     board_token: cursor
     website_url: https://cursor.com
-    active: true
+    # 2026-12-02: Ashby board removed after the SpaceX acquisition; cursor.com/careers lists no jobs
+    active: false
   - name: Replicate
     slug: replicate
     ats: ashby
@@ -173,7 +174,8 @@ companies:
     board_token: xai
     careers_url: https://job-boards.greenhouse.io/xai
     website_url: https://x.ai
-    active: true
+    # 2026-12-02: xAI jobs moved to the SpaceX Greenhouse board (slug spacex)
+    active: false
   - name: Replit
     slug: replit
     ats: ashby
@@ -301,7 +303,7 @@ companies:
   - name: Superhuman
     slug: superhuman
     ats: ashby
-    board_token: superhuman
+    board_token: Superhuman Platform Inc
     website_url: https://superhuman.com
     active: true
   - name: Watershed
@@ -773,7 +775,8 @@ companies:
     ats: ashby
     board_token: continue
     website_url: https://continue.dev
-    active: true
+    # 2026-12-02: acquired; Ashby board removed
+    active: false
   - name: Tabnine
     slug: tabnine
     ats: ashby
@@ -783,7 +786,8 @@ companies:
     slug: windmill
     ats: ashby
     board_token: windmill
-    active: true
+    # 2026-12-02: no ATS board; hires via YC Work at a Startup and email
+    active: false
   - name: NocoDB
     slug: nocodb
     ats: ashby
@@ -1155,8 +1159,8 @@ companies:
   - name: Beacon Software
     slug: beacon-software
     ats: ashby
-    board_token: beaconsoftware
-    careers_url: https://jobs.ashbyhq.com/beaconsoftware
+    board_token: beaconholdings
+    careers_url: https://jobs.ashbyhq.com/beaconholdings
     website_url: https://www.beaconholdings.com
     active: true
   - name: Bild AI
@@ -1357,8 +1361,8 @@ companies:
   - name: Exploration Technology Corp.
     slug: exploration-technology-corp
     ats: rippling
-    board_token: etg
-    careers_url: https://ats.rippling.com/etg
+    board_token: etc
+    careers_url: https://ats.rippling.com/etc
     website_url: https://etc.space
     active: true
   - name: F. Schumacher & Co.
@@ -1387,7 +1391,8 @@ companies:
     ats: ashby
     board_token: firetiger
     careers_url: https://jobs.ashbyhq.com/firetiger
-    active: true
+    # 2026-12-02: acquired by Cursor (Aug 2026); Ashby board removed
+    active: false
   - name: Flagright
     slug: flagright
     ats: ashby
@@ -1499,7 +1504,8 @@ companies:
     board_token: iherb
     careers_url: https://job-boards.greenhouse.io/iherb
     website_url: https://www.iherb.com
-    active: true
+    # 2026-12-02: own careers site (careers.iherb.com) with no ATS behind it
+    active: false
   - name: Instead
     slug: instead
     ats: greenhouse
@@ -2199,8 +2205,8 @@ companies:
   - name: Carnegie Mellon University
     slug: carnegie-mellon-university
     ats: workday
-    board_token: cmu|wd5|cmu
-    careers_url: https://cmu.wd5.myworkdayjobs.com/cmu
+    board_token: cmu|wd115|CMU
+    careers_url: https://cmu.wd115.myworkdayjobs.com/CMU
     website_url: https://www.cmu.edu
     active: true
   - name: Centerstone

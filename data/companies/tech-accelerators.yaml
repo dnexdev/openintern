@@ -514,6 +514,8 @@ companies:
     ats: workable
     board_token: veryfiinc
     website_url: https://www.veryfi.com/
+    # 2026-12-02: no ATS board; hires via YC Work at a Startup
+    active: false
 
 # Added from accelerator ATS discovery (2026-07-22)
   - name: Anysphere
@@ -521,6 +523,8 @@ companies:
     ats: workable
     board_token: anysphere
     website_url: https://cursor.com
+    # 2026-12-02: Anysphere is Cursor (see slug cursor)
+    active: false
   - name: Navan
     slug: navan
     ats: workable

@@ -26,6 +26,8 @@ companies:
     board_token: sendcloud
     careers_url: https://sendcloud.recruitee.com
     website_url: https://www.sendcloud.com
+    # 2026-12-02: moved to Teamtailor, which has no adapter
+    active: false
   - name: BambooHR Demo
     slug: bamboohr-demo
     ats: bamboohr
