@@ -55,8 +55,8 @@ companies:
     active: false
   - name: Hex
     slug: hex
-    ats: greenhouse
-    board_token: hextechnologies
+    ats: ashby
+    board_token: hex
     website_url: https://hex.tech
     active: true
   - name: Hightouch
@@ -1607,9 +1607,9 @@ companies:
     active: true
   - name: Mach Industries
     slug: mach-industries
-    ats: ashby
-    board_token: mach
-    careers_url: https://jobs.ashbyhq.com/mach
+    ats: greenhouse
+    board_token: machindustries
+    careers_url: https://job-boards.greenhouse.io/machindustries
     website_url: https://machindustries.com
     active: true
   - name: Maxima
@@ -1632,7 +1632,7 @@ companies:
     board_token: mtesting.ai
     careers_url: https://jobs.ashbyhq.com/mtesting.ai
     website_url: https://mistral.ai
-    active: true
+    active: false
   - name: Mistral AI
     slug: mistral-ai-mistralai
     ats: ashby
@@ -2000,8 +2000,8 @@ companies:
   - name: Veeda AI
     slug: veeda-ai
     ats: ashby
-    board_token: veeda-labs
-    careers_url: https://jobs.ashbyhq.com/veeda-labs
+    board_token: veeda-ai
+    careers_url: https://jobs.ashbyhq.com/veeda-ai
     website_url: https://veeda.ai
     active: true
   - name: Vega Investment Technologies

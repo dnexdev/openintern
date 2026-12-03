@@ -314,7 +314,7 @@ companies:
   - name: HubSpot
     slug: hubspot
     ats: greenhouse
-    board_token: hubspot
+    board_token: hubspotjobs
     website_url: https://www.hubspot.com
   - name: Zendesk
     slug: zendesk
@@ -333,7 +333,7 @@ companies:
     active: false
   - name: Amplitude
     slug: amplitude
-    ats: greenhouse
+    ats: ashby
     board_token: amplitude
     website_url: https://amplitude.com
   - name: Mixpanel

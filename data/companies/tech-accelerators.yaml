@@ -182,7 +182,7 @@ companies:
     website_url: http://qventus.com
   - name: Tempo
     slug: tempo
-    ats: ashby
+    ats: rippling
     board_token: tempo
     website_url: https://tempo.fit/
   - name: Giveffect
@@ -247,7 +247,7 @@ companies:
   - name: Verge Genomics
     slug: verge-genomics
     ats: ashby
-    board_token: verge-genomics
+    board_token: verge-labs
     website_url: http://vergegenomics.com
   - name: Drip Capital
     slug: drip-capital
