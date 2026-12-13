@@ -15,6 +15,11 @@
       "scope": "company:servicenow",
       "until": "2026-12-19",
       "reason": "ServiceNow closed all 15 SmartRecruiters internships (each posting now returns active:false; the board lists 2 sales roles). Real departures, not a broken board."
+    },
+    {
+      "scope": "ats:workday",
+      "until": "2026-12-15",
+      "reason": "First dump in 8 days (state gate held servicenow). 41 Workday listings first seen 2026-08-07 with no term or posted date passed the 120-day freshness window; the rest closed on their boards. Not throttling: 429'd boards keep their jobs."
     }
   ]
 }
