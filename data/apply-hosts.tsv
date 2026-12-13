@@ -19,6 +19,7 @@ anduril	boards.greenhouse.io	/andurilindustries/	2026-10-23	seed
 apera-ai	job-boards.greenhouse.io	/aperaaiinc/	2026-10-23	seed
 aptiv	aptiv.wd5.myworkdayjobs.com	/	2026-10-23	seed
 aptura	jobs.ashbyhq.com	/aptura/	2026-10-23	seed
+asana	www.asana.com	/jobs/apply/	2026-12-13	Greenhouse absolute_url for asana's board; redirects to asana.com/jobs/apply (Asana's site, website_url asana.com)
 astera-labs	job-boards.greenhouse.io	/asteraearlycareer2026/	2026-10-23	seed
 astranis	job-boards.greenhouse.io	/astranis/	2026-10-23	seed
 autodesk	autodesk.wd1.myworkdayjobs.com	/	2026-10-23	seed

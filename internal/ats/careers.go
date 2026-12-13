@@ -380,11 +380,27 @@ func MapEightfoldPositions(positions []any, b EightfoldBoard) []model.Normalized
 
 // eightfoldPagePause spaces page requests: since 2026-11 Microsoft's
 // careers API answers 429 to back-to-back pages, which failed the whole
-// board. Tests set it to zero.
+// board.
 var eightfoldPagePause = 2 * time.Second
+
+// eightfoldThrottleWaits are the extra pauses before re-asking for a page
+// the API throttled. fetch's own retries give up within about a second,
+// which never outlasted Microsoft's limit: every run from 2026-12-06 on
+// failed at the fourth page, until auto-disable switched the board off.
+var eightfoldThrottleWaits = []time.Duration{10 * time.Second, 20 * time.Second, 40 * time.Second}
+
+// eightfoldSlots reads one Eightfold board at a time: microsoft and
+// microsoft-ai query the same API and used to run side by side.
+var eightfoldSlots = make(chan struct{}, 1)
 
 func fetchEightfold(ctx context.Context, token string) ([]model.NormalizedJob, error) {
 	b := ParseEightfoldToken(token)
+	select {
+	case eightfoldSlots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-eightfoldSlots }()
 	var all []model.NormalizedJob
 	seen := map[string]bool{}
 	total := -1.0
@@ -393,14 +409,12 @@ func fetchEightfold(ctx context.Context, token string) ([]model.NormalizedJob, e
 		if total >= 0 && float64(start) >= total {
 			break
 		}
-		if page > 0 && eightfoldPagePause > 0 {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(eightfoldPagePause):
+		if page > 0 {
+			if err := pause(ctx, eightfoldPagePause); err != nil {
+				return nil, err
 			}
 		}
-		body, err := getJSON(ctx, EightfoldSearchURL(b, start), fetch.Options{})
+		body, err := getEightfoldPage(ctx, EightfoldSearchURL(b, start))
 		if err != nil {
 			return nil, err
 		}
@@ -422,6 +436,20 @@ func fetchEightfold(ctx context.Context, token string) ([]model.NormalizedJob, e
 		}
 	}
 	return all, nil
+}
+
+// getEightfoldPage reads one search page, waiting out throttling.
+func getEightfoldPage(ctx context.Context, url string) (any, error) {
+	for i := 0; ; i++ {
+		body, err := getJSON(ctx, url, fetch.Options{})
+		var f *fetch.Failure
+		if err == nil || i == len(eightfoldThrottleWaits) || !errors.As(err, &f) || f.Kind != fetch.KindThrottled {
+			return body, err
+		}
+		if err := pause(ctx, eightfoldThrottleWaits[i]); err != nil {
+			return nil, err
+		}
+	}
 }
 
 func probeEightfold(ctx context.Context, token string) ProbeResult {
