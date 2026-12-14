@@ -20,6 +20,11 @@
       "scope": "ats:workday",
       "until": "2026-12-15",
       "reason": "First dump in 8 days (state gate held servicenow). 41 Workday listings first seen 2026-08-07 with no term or posted date passed the 120-day freshness window; the rest closed on their boards. Not throttling: 429'd boards keep their jobs."
+    },
+    {
+      "scope": "company:ge-vernova",
+      "until": "2026-12-21",
+      "reason": "GE Vernova's Workday board has answered HTTP 429 on every ingest after 2026-11-29, so its 19 jobs went 14 days unseen and the last-seen sweep retired them on 2026-12-14. Throttling, not departures: the jobs come back once the board reads again."
     }
   ]
 }
