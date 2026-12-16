@@ -65,6 +65,11 @@
       "scope": "company:rockwell-automation-rockwellautomationwd1external-rockwell-automation-early-careers",
       "until": "2026-12-21",
       "reason": "Workday has answered HTTP 429 on 55 to 67 boards every ingest since 2026-12-02. This board's jobs were last seen on 2026-12-01 or 2026-12-02, so the 14-day last-seen sweep retires them from about 2026-12-15. Throttling, not departures: they come back once the board reads again."
+    },
+    {
+      "scope": "company:saronic",
+      "until": "2026-12-21",
+      "reason": "Saronic's Ashby apply links have answered HTTP 404 for at least 3 days while its board still lists the jobs, so the apply-link check retired its last 5 jobs on 2026-12-16. Dead links, not throttling; drop this if the links are fixed instead."
     }
   ]
 }
