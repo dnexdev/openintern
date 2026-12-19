@@ -48,6 +48,11 @@ type Failure struct {
 	// Cause is the underlying Go error for network failures (DNS, TLS,
 	// timeout), kept for logs; Message carries Node's wording.
 	Cause error
+	// RetryAfter is how long the last 429 or 5xx response asked the client
+	// to wait (its Retry-After header, at most an hour); zero when it named
+	// no wait. Request's own retries wait at most 30s, so a caller that
+	// wants to honour a longer wait reads it here.
+	RetryAfter time.Duration
 }
 
 func (f *Failure) Error() string {
@@ -88,6 +93,8 @@ const (
 	defaultAttempts = 3
 	defaultTimeout  = 30 * time.Second
 	maxRetryAfter   = 30 * time.Second
+	// maxRetryAfterHint caps Failure.RetryAfter.
+	maxRetryAfterHint = time.Hour
 )
 
 var forbiddenHeaders = map[string]struct{}{
@@ -127,6 +134,12 @@ func transportFrom(ctx context.Context) http.RoundTripper {
 // into a delay capped at 30s. ok is false when the header is missing or
 // unusable. now is the clock the date form is measured against.
 func RetryAfterMs(value string, now time.Time) (ms int, ok bool) {
+	d, ok := retryAfter(value, now, maxRetryAfter)
+	return int(d / time.Millisecond), ok
+}
+
+// retryAfter parses a Retry-After header into a delay of at most limit.
+func retryAfter(value string, now time.Time, limit time.Duration) (time.Duration, bool) {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
 		return 0, false
@@ -135,11 +148,11 @@ func RetryAfterMs(value string, now time.Time) (ms int, ok bool) {
 		sec := 0
 		for _, c := range trimmed {
 			sec = sec*10 + int(c-'0')
-			if sec > int(maxRetryAfter/time.Second) {
-				return int(maxRetryAfter / time.Millisecond), true
+			if sec > int(limit/time.Second) {
+				return limit, true
 			}
 		}
-		return sec * 1000, true
+		return time.Duration(sec) * time.Second, true
 	}
 	at, err := http.ParseTime(trimmed)
 	if err != nil {
@@ -149,10 +162,10 @@ func RetryAfterMs(value string, now time.Time) (ms int, ok bool) {
 	if d < 0 {
 		d = 0
 	}
-	if d > maxRetryAfter {
-		d = maxRetryAfter
+	if d > limit {
+		d = limit
 	}
-	return int(d / time.Millisecond), true
+	return d, true
 }
 
 func digitsOnly(s string) bool {
@@ -302,6 +315,9 @@ func Request(ctx context.Context, rawURL string, opts Options) (*Response, error
 		last = failureFor(res.Status, rawURL)
 		if res.Status != 429 && res.Status < 500 {
 			return nil, last
+		}
+		if d, ok := retryAfter(res.Header.Get("Retry-After"), time.Now(), maxRetryAfterHint); ok {
+			last.RetryAfter = d
 		}
 		if attempt == attempts-1 {
 			break // no point waiting after the last try

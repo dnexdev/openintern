@@ -115,6 +115,13 @@ A refusal (401/403), throttling (429 after retries) or any other non-2xx fails
 that company's run, so it never looks like an empty board. Failed runs retire
 nothing.
 
+Workday limits a client across all of its tenants, so every Workday request
+goes through one gate (`internal/ats/workday_gate.go`): one request at a time,
+a second apart, and a 429 is waited out (30s to 4 min, or the Retry-After)
+before the same page is asked for again. If Workday keeps answering 429, the
+run stops asking it and the boards left fail as throttled. The run log has a
+`[workday]` line for every wait.
+
 Do **not** add LinkedIn scrapers, browser automation, or X (its terms forbid
 scraping; removed 2026-10-24).
 

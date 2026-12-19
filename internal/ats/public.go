@@ -2,9 +2,9 @@ package ats
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strconv"
-	"time"
 
 	"github.com/dnexdev/openintern/internal/classify"
 	"github.com/dnexdev/openintern/internal/fetch"
@@ -408,8 +408,9 @@ func fetchWorkday(ctx context.Context, token string) ([]model.NormalizedJob, err
 	if !ok {
 		return nil, errorf("Invalid workday board_token (want tenant|wdN|site): %s", token)
 	}
-	// Workday rate-limits per client across all tenants, so only a few boards
-	// are read at once however many companies ingest runs in parallel.
+	// Workday rate-limits per client across all tenants, so one board is read
+	// at a time however many companies ingest runs in parallel, and every
+	// request goes through the gate (workday_gate.go), which paces them.
 	select {
 	case workdaySlots <- struct{}{}:
 	case <-ctx.Done():
@@ -421,7 +422,7 @@ func fetchWorkday(ctx context.Context, token string) ([]model.NormalizedJob, err
 	var postings []any
 	total := -1
 	for offset := 0; total < 0 || offset < total; offset += limit {
-		page, err := getJSON(ctx, listURL, fetch.Options{Method: "POST", Attempts: workdayAttempts,
+		page, err := workdayJSON(ctx, listURL, fetch.Options{Method: "POST",
 			Body: string(jsjson.Marshal(jsObject("appliedFacets", jsObject(), "limit", limit, "offset", offset, "searchText", "")))})
 		if err != nil {
 			return nil, err
@@ -434,13 +435,9 @@ func fetchWorkday(ctx context.Context, token string) ([]model.NormalizedJob, err
 		if len(batch) == 0 || len(batch) < limit {
 			break
 		}
-		// polite pacing — Workday throttles aggressive paging
-		if err := pause(ctx, 400*time.Millisecond); err != nil {
-			return nil, err
-		}
 	}
 
-	details, err := MapConcurrent(ctx, postings, 4, func(ctx context.Context, p any) (workdayDetail, error) {
+	details, err := MapConcurrent(ctx, postings, 1, func(ctx context.Context, p any) (workdayDetail, error) {
 		path := get(p, "externalPath")
 		if !truthy(path) {
 			return workdayDetail{posting: p, id: text(coalesce(path, get(p, "title"), ""))}, nil
@@ -457,10 +454,18 @@ func fetchWorkday(ctx context.Context, token string) ([]model.NormalizedJob, err
 		if !allWorkdayDetails(ctx) && !classify.PassesInternshipTitleGate(textOr(get(p, "title"), "Untitled")) {
 			return fallback, nil
 		}
-		detail, err := getJSON(ctx, WorkdayDetailURL(board, pathStr), fetch.Options{Attempts: workdayAttempts})
+		detail, err := workdayJSON(ctx, WorkdayDetailURL(board, pathStr), fetch.Options{})
 		if err != nil {
 			if ctx.Err() != nil {
 				return workdayDetail{}, ctx.Err()
+			}
+			// A throttled detail fails the board, like a throttled list
+			// page. The fallback has no description and another id, so a
+			// board read through a closed gate would look like one whose
+			// internships had all changed.
+			var f *fetch.Failure
+			if errors.As(err, &f) && f.Kind == fetch.KindThrottled {
+				return workdayDetail{}, err
 			}
 			return fallback, nil
 		}
@@ -527,12 +532,10 @@ func fetchWorkday(ctx context.Context, token string) ([]model.NormalizedJob, err
 	return out, nil
 }
 
-// workdaySlots bounds how many Workday boards are fetched at once.
-var workdaySlots = make(chan struct{}, 2)
-
-// workdayAttempts: Workday answers bursts with 429 and a short Retry-After,
-// so its requests get two more tries than the default.
-const workdayAttempts = 5
+// workdaySlots bounds how many Workday boards are fetched at once: one, so a
+// board is read from its first page to its last detail before the next
+// starts, and a closed gate cuts off as few half-read boards as it can.
+var workdaySlots = make(chan struct{}, 1)
 
 // jsTotal turns a JSON total into an integer bound for `offset < total`.
 func jsTotal(n float64) int {
