@@ -44,12 +44,13 @@ func testWorkdayGate() (*workdayGate, *gateClock) {
 }
 
 // workdayThrottleStub serves a Workday board of `total` postings whose
-// titles the classifier rejects (so no detail is asked for). refuse decides,
-// per request number from 1, whether to answer 429.
+// titles the classifier rejects (so no detail is asked for). refuse decides
+// whether to answer 429, from the request's number (from 1), its tenant and
+// its offset.
 type workdayThrottleStub struct {
 	mu         sync.Mutex
 	total      int
-	refuse     func(n int) (refuse bool, retryAfter string)
+	refuse     func(n int, tenant string, offset int) (refuse bool, retryAfter string)
 	requests   []string // "<tenant> <offset>" per request, in order
 	inFlight   int
 	overlapped bool
@@ -67,7 +68,8 @@ func (s *workdayThrottleStub) RoundTrip(req *http.Request) (*http.Response, erro
 	if s.inFlight > 1 {
 		s.overlapped = true
 	}
-	s.requests = append(s.requests, strings.SplitN(req.URL.Host, ".", 2)[0]+" "+strconv.Itoa(offset))
+	tenant := strings.SplitN(req.URL.Host, ".", 2)[0]
+	s.requests = append(s.requests, tenant+" "+strconv.Itoa(offset))
 	n := len(s.requests)
 	s.mu.Unlock()
 	defer func() {
@@ -80,7 +82,7 @@ func (s *workdayThrottleStub) RoundTrip(req *http.Request) (*http.Response, erro
 		return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 	}
 	if s.refuse != nil {
-		if refused, retryAfter := s.refuse(n); refused {
+		if refused, retryAfter := s.refuse(n, tenant, offset); refused {
 			h := http.Header{}
 			if retryAfter != "" {
 				h.Set("Retry-After", retryAfter)
@@ -104,7 +106,7 @@ func gateCtx(g *workdayGate, stub http.RoundTripper) context.Context {
 // again: the pages already read are kept and the board comes back whole.
 func TestWorkdayWaitsOutThrottledPage(t *testing.T) {
 	g, clock := testWorkdayGate()
-	stub := &workdayThrottleStub{total: 50, refuse: func(n int) (bool, string) { return n == 2, "" }}
+	stub := &workdayThrottleStub{total: 50, refuse: func(n int, _ string, _ int) (bool, string) { return n == 2, "" }}
 	jobs, err := Fetch(gateCtx(g, stub), "workday", "acme|wd1|Careers")
 	if err != nil {
 		t.Fatal(err)
@@ -132,62 +134,123 @@ func TestWorkdayWaitsOutThrottledPage(t *testing.T) {
 // A Retry-After longer than the cool-down is the wait.
 func TestWorkdayHonoursRetryAfter(t *testing.T) {
 	g, clock := testWorkdayGate()
-	stub := &workdayThrottleStub{total: 5, refuse: func(n int) (bool, string) { return n == 1, "90" }}
+	stub := &workdayThrottleStub{total: 25, refuse: func(n int, _ string, _ int) (bool, string) { return n == 2, "90" }}
 	if _, err := Fetch(gateCtx(g, stub), "workday", "acme|wd1|Careers"); err != nil {
 		t.Fatal(err)
 	}
-	if len(clock.sleeps) != 1 || clock.sleeps[0] != 90*time.Second {
-		t.Fatalf("sleeps %v, want one of 90s", clock.sleeps)
+	if len(clock.sleeps) != 2 || clock.sleeps[1] != 90*time.Second {
+		t.Fatalf("sleeps %v, want the pause and then 90s", clock.sleeps)
 	}
 }
 
-// A Retry-After the run cannot sit out closes the gate without another try.
-func TestWorkdayStopsOnLongRetryAfter(t *testing.T) {
-	g, clock := testWorkdayGate()
-	stub := &workdayThrottleStub{total: 5, refuse: func(int) (bool, string) { return true, "3600" }}
-	_, err := Fetch(gateCtx(g, stub), "workday", "acme|wd1|Careers")
+func wantThrottled(t *testing.T, err error, status int, messagePart string) {
+	t.Helper()
 	var f *fetch.Failure
-	if !errors.As(err, &f) || f.Kind != fetch.KindThrottled || f.Status != 429 {
-		t.Fatalf("err %v, want the 429", err)
-	}
-	if len(stub.requests) != 1 || len(clock.sleeps) != 0 {
-		t.Fatalf("requests %v sleeps %v, want one request and no wait", stub.requests, clock.sleeps)
+	if !errors.As(err, &f) || f.Kind != fetch.KindThrottled || f.Status != status || !strings.Contains(f.Message, messagePart) {
+		t.Fatalf("err %v, want a throttled failure with status %d that says %q", err, status, messagePart)
 	}
 }
 
-// When Workday keeps answering 429, the board fails after the cool-downs and
-// the boards after it are not asked for at all.
-func TestWorkdayStopsAskingAfterRepeatedRefusals(t *testing.T) {
+// A tenant that answers 429 to its first request of the run is asked once,
+// with no wait, and left alone. The boards after it are still read. This is
+// run 581: the first board refused and no other board was asked.
+func TestWorkdayRefusedBoardDoesNotStopTheOthers(t *testing.T) {
 	g, clock := testWorkdayGate()
-	stub := &workdayThrottleStub{total: 5, refuse: func(int) (bool, string) { return true, "" }}
+	stub := &workdayThrottleStub{total: 5, refuse: func(_ int, tenant string, _ int) (bool, string) { return tenant == "abb", "" }}
+	ctx := gateCtx(g, stub)
+
+	_, err := Fetch(ctx, "workday", "abb|wd3|external_career_page")
+	wantThrottled(t, err, 429, "HTTP 429")
+	jobs, err := Fetch(ctx, "workday", "acme|wd1|Careers")
+	if err != nil || len(jobs) != 5 {
+		t.Fatalf("second board: %d jobs, %v; want its 5 jobs", len(jobs), err)
+	}
+	// Another site of the refused tenant is not asked.
+	_, err = Fetch(ctx, "workday", "abb|wd3|students")
+	wantThrottled(t, err, 0, "not asked")
+
+	want := []string{"abb 0", "acme 0"}
+	if strings.Join(stub.requests, ",") != strings.Join(want, ",") {
+		t.Fatalf("requests %v, want %v", stub.requests, want)
+	}
+	if len(clock.sleeps) != 1 || clock.sleeps[0] != workdayInterval {
+		t.Fatalf("sleeps %v, want only the pause between the two requests", clock.sleeps)
+	}
+}
+
+// A tenant that keeps answering 429 part-way through a board fails that
+// board after the cool-downs. The next board is still read.
+func TestWorkdayBoardFailsAfterRepeatedRefusals(t *testing.T) {
+	g, clock := testWorkdayGate()
+	stub := &workdayThrottleStub{total: 50, refuse: func(_ int, tenant string, offset int) (bool, string) {
+		return tenant == "acme" && offset > 0, ""
+	}}
 	ctx := gateCtx(g, stub)
 
 	_, err := Fetch(ctx, "workday", "acme|wd1|Careers")
-	var f *fetch.Failure
-	if !errors.As(err, &f) || f.Kind != fetch.KindThrottled || f.Status != 429 {
-		t.Fatalf("first board: %v, want the 429", err)
+	wantThrottled(t, err, 429, "HTTP 429")
+	if len(stub.requests) != 1+len(workdayCoolDowns)+1 {
+		t.Fatalf("requests %v, want the first page, then the second once per cool-down and once more", stub.requests)
 	}
-	if len(stub.requests) != len(workdayCoolDowns)+1 {
-		t.Fatalf("%d requests, want one per cool-down and the first", len(stub.requests))
-	}
-	var waited time.Duration
-	for _, d := range clock.sleeps {
+	var waited, want time.Duration
+	for _, d := range clock.sleeps[1:] {
 		waited += d
 	}
-	var want time.Duration
 	for _, d := range workdayCoolDowns {
 		want += d
 	}
 	if waited != want {
-		t.Fatalf("waited %s, want %s", waited, want)
+		t.Fatalf("waited %s on the refused page, want %s", waited, want)
 	}
 
-	_, err = Fetch(ctx, "workday", "other|wd5|Jobs")
-	if !errors.As(err, &f) || f.Kind != fetch.KindThrottled || !strings.Contains(f.Message, "not asked") {
-		t.Fatalf("second board: %v, want a throttled failure that says it was not asked", err)
+	jobs, err := Fetch(ctx, "workday", "other|wd5|Jobs")
+	if err != nil || len(jobs) != 50 {
+		t.Fatalf("next board: %d jobs, %v; want its 50 jobs", len(jobs), err)
 	}
-	if len(stub.requests) != len(workdayCoolDowns)+1 {
-		t.Fatalf("requests %v: the second board was asked", stub.requests)
+}
+
+// A Retry-After the run cannot sit out fails the board without another try.
+func TestWorkdayLongRetryAfterFailsBoard(t *testing.T) {
+	g, clock := testWorkdayGate()
+	stub := &workdayThrottleStub{total: 50, refuse: func(_ int, _ string, offset int) (bool, string) { return offset > 0, "3600" }}
+	_, err := Fetch(gateCtx(g, stub), "workday", "acme|wd1|Careers")
+	wantThrottled(t, err, 429, "HTTP 429")
+	if len(stub.requests) != 2 || len(clock.sleeps) != 1 {
+		t.Fatalf("requests %v sleeps %v, want two requests and only the pause between them", stub.requests, clock.sleeps)
+	}
+}
+
+// When tenant after tenant refuses its first request, it is the client that
+// Workday refuses: the gate closes and the rest are not asked.
+func TestWorkdayStopsWhenEveryBoardRefuses(t *testing.T) {
+	g, _ := testWorkdayGate()
+	stub := &workdayThrottleStub{total: 5, refuse: func(int, string, int) (bool, string) { return true, "" }}
+	ctx := gateCtx(g, stub)
+	for i := 0; i < workdayRefusedInARow; i++ {
+		_, err := Fetch(ctx, "workday", "t"+strconv.Itoa(i)+"|wd1|Careers")
+		wantThrottled(t, err, 429, "HTTP 429")
+	}
+	_, err := Fetch(ctx, "workday", "last|wd1|Careers")
+	wantThrottled(t, err, 0, "not asked")
+	if len(stub.requests) != workdayRefusedInARow {
+		t.Fatalf("%d requests, want one per tenant up to the limit", len(stub.requests))
+	}
+}
+
+// A board that answers between refused ones restarts the count.
+func TestWorkdayAnswerResetsRefusedStreak(t *testing.T) {
+	g, _ := testWorkdayGate()
+	stub := &workdayThrottleStub{total: 5, refuse: func(_ int, tenant string, _ int) (bool, string) { return tenant != "ok", "" }}
+	ctx := gateCtx(g, stub)
+	for i := 0; i < 2*workdayRefusedInARow; i++ {
+		if i == workdayRefusedInARow-1 {
+			if _, err := Fetch(ctx, "workday", "ok|wd1|Careers"); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		_, err := Fetch(ctx, "workday", "t"+strconv.Itoa(i)+"|wd1|Careers")
+		wantThrottled(t, err, 429, "HTTP 429")
 	}
 }
 
