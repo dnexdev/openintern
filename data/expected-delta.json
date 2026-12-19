@@ -18,13 +18,58 @@
     },
     {
       "scope": "ats:workday",
-      "until": "2026-12-15",
-      "reason": "First dump in 8 days (state gate held servicenow). 41 Workday listings first seen 2026-08-07 with no term or posted date passed the 120-day freshness window; the rest closed on their boards. Not throttling: 429'd boards keep their jobs."
+      "until": "2026-12-21",
+      "reason": "First dump in 8 days (state gate held servicenow). 41 Workday listings first seen 2026-08-07 with no term or posted date passed the 120-day freshness window; the rest closed on their boards. Not throttling: 429'd boards keep their jobs. Extended to 2026-12-21: from 2026-12-15 the 14-day sweep retires jobs of Workday boards that have answered HTTP 429 since 2026-12-02 (about 160 jobs in 13 companies)."
     },
     {
       "scope": "company:ge-vernova",
       "until": "2026-12-21",
       "reason": "GE Vernova's Workday board has answered HTTP 429 on every ingest after 2026-11-29, so its 19 jobs went 14 days unseen and the last-seen sweep retired them on 2026-12-14. Throttling, not departures: the jobs come back once the board reads again."
+    },
+    {
+      "scope": "company:rtx",
+      "until": "2026-12-21",
+      "reason": "Workday has answered HTTP 429 on 55 to 67 boards every ingest since 2026-12-02. This board's jobs were last seen on 2026-12-01 or 2026-12-02, so the 14-day last-seen sweep retires them from about 2026-12-15. Throttling, not departures: they come back once the board reads again."
+    },
+    {
+      "scope": "company:tencent",
+      "until": "2026-12-21",
+      "reason": "Workday has answered HTTP 429 on 55 to 67 boards every ingest since 2026-12-02. This board's jobs were last seen on 2026-12-01 or 2026-12-02, so the 14-day last-seen sweep retires them from about 2026-12-15. Throttling, not departures: they come back once the board reads again."
+    },
+    {
+      "scope": "company:the-campbells-company",
+      "until": "2026-12-21",
+      "reason": "Workday has answered HTTP 429 on 55 to 67 boards every ingest since 2026-12-02. This board's jobs were last seen on 2026-12-01 or 2026-12-02, so the 14-day last-seen sweep retires them from about 2026-12-15. Throttling, not departures: they come back once the board reads again."
+    },
+    {
+      "scope": "company:marvell",
+      "until": "2026-12-21",
+      "reason": "Workday has answered HTTP 429 on 55 to 67 boards every ingest since 2026-12-02. This board's jobs were last seen on 2026-12-01 or 2026-12-02, so the 14-day last-seen sweep retires them from about 2026-12-15. Throttling, not departures: they come back once the board reads again."
+    },
+    {
+      "scope": "company:palo-alto-networks-paloaltonetworkswd5panwexternalcareers",
+      "until": "2026-12-21",
+      "reason": "Workday has answered HTTP 429 on 55 to 67 boards every ingest since 2026-12-02. This board's jobs were last seen on 2026-12-01 or 2026-12-02, so the 14-day last-seen sweep retires them from about 2026-12-15. Throttling, not departures: they come back once the board reads again."
+    },
+    {
+      "scope": "company:tencent-tencentwd1oa-huoshui-platform",
+      "until": "2026-12-21",
+      "reason": "Workday has answered HTTP 429 on 55 to 67 boards every ingest since 2026-12-02. This board's jobs were last seen on 2026-12-01 or 2026-12-02, so the 14-day last-seen sweep retires them from about 2026-12-15. Throttling, not departures: they come back once the board reads again."
+    },
+    {
+      "scope": "company:viavi-solutions",
+      "until": "2026-12-21",
+      "reason": "Workday has answered HTTP 429 on 55 to 67 boards every ingest since 2026-12-02. This board's jobs were last seen on 2026-12-01 or 2026-12-02, so the 14-day last-seen sweep retires them from about 2026-12-15. Throttling, not departures: they come back once the board reads again."
+    },
+    {
+      "scope": "company:rockwell-automation-rockwellautomationwd1external-rockwell-automation-early-careers",
+      "until": "2026-12-21",
+      "reason": "Workday has answered HTTP 429 on 55 to 67 boards every ingest since 2026-12-02. This board's jobs were last seen on 2026-12-01 or 2026-12-02, so the 14-day last-seen sweep retires them from about 2026-12-15. Throttling, not departures: they come back once the board reads again."
+    },
+    {
+      "scope": "company:saronic",
+      "until": "2026-12-21",
+      "reason": "Saronic's Ashby apply links have answered HTTP 404 for at least 3 days while its board still lists the jobs, so the apply-link check retired its last 5 jobs on 2026-12-16. Dead links, not throttling; drop this if the links are fixed instead."
     }
   ]
 }
