@@ -3,6 +3,7 @@ package fetch
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -180,5 +181,37 @@ func TestResponseURLAfterRedirect(t *testing.T) {
 	}
 	if res.URL != srv.URL+"/new/page" {
 		t.Errorf("URL = %q, want %q", res.URL, srv.URL+"/new/page")
+	}
+}
+
+type statusRoundTripper struct {
+	status int
+	header http.Header
+}
+
+func (s statusRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: s.status, Header: s.header, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+}
+
+// A throttled failure carries the wait the server asked for, beyond the 30s
+// Request itself would wait, so a caller can sit it out.
+func TestFailureCarriesRetryAfter(t *testing.T) {
+	for _, tc := range []struct {
+		header string
+		want   time.Duration
+	}{{"120", 2 * time.Minute}, {"999999", time.Hour}, {"", 0}, {"soon", 0}} {
+		h := http.Header{}
+		if tc.header != "" {
+			h.Set("Retry-After", tc.header)
+		}
+		ctx := WithRoundTripper(context.Background(), statusRoundTripper{429, h})
+		_, err := Request(ctx, "https://board.example/jobs", Options{Attempts: 1})
+		var f *Failure
+		if !errors.As(err, &f) || f.Kind != KindThrottled {
+			t.Fatalf("Retry-After %q: %v, want throttled", tc.header, err)
+		}
+		if f.RetryAfter != tc.want {
+			t.Fatalf("Retry-After %q: RetryAfter %s, want %s", tc.header, f.RetryAfter, tc.want)
+		}
 	}
 }
