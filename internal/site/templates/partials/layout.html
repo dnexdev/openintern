@@ -17,7 +17,7 @@
 <meta property="og:description" content="{{or .Meta.OGDescription "Free tech internship board with no account, a public API, and daily dumps. Open source. Never paywalled."}}">
 <meta property="og:url" content="{{or .Meta.OGURL "https://openintern.dev"}}">
 <meta property="og:type" content="{{or .Meta.OGType "website"}}">
-<meta property="og:image" content="https://openintern.dev/opengraph-image">
+<meta property="og:image" content="{{siteURL (asset "og.png")}}">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -25,7 +25,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="OpenIntern — free open-source tech internships">
 <meta name="twitter:description" content="Free tech internship board. No account. Public API and daily dumps. Open source.">
-<meta name="twitter:image" content="https://openintern.dev/twitter-image">
+<meta name="twitter:image" content="{{siteURL (asset "og.png")}}">
 <meta name="twitter:image:alt" content="OpenIntern">
 <link rel="icon" href="/icon.svg" sizes="any" type="image/svg+xml">
 <link rel="preload" href="{{asset "fonts/AtkinsonHyperlegibleNext-wght.woff2"}}" as="font" type="font/woff2" crossorigin>
