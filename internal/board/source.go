@@ -22,22 +22,12 @@ const (
 	maxAncillaryBytes = 16 << 20
 )
 
-type dumpCache struct {
-	value     *model.JobsDump
-	checkedAt time.Time
-	loadedAt  time.Time
-}
-
-type companiesCache struct {
-	value     []model.DumpCompany
-	available bool
-	checkedAt time.Time
-}
-
-type healthCache struct {
-	value     *HealthSnapshot
-	checkedAt time.Time
-}
+// One loader per published file.
+type (
+	dumpCache      = loader[*model.JobsDump]
+	companiesCache = loader[[]model.DumpCompany]
+	healthCache    = loader[*HealthSnapshot]
+)
 
 // Store owns independent, guarded caches so tests and separately configured
 // servers cannot leak state into one another.
@@ -65,10 +55,7 @@ type Store struct {
 	health    healthCache
 	kill      killCache
 
-	dumpLoad      sync.Mutex
-	companiesLoad sync.Mutex
-	healthLoad    sync.Mutex
-	killLoad      sync.Mutex
+	killLoad sync.Mutex
 }
 
 // NewStore creates a dump-backed store. It does not perform I/O until the
@@ -196,138 +183,70 @@ func (s *Store) readSource(ctx context.Context, source string, limit int64) ([]b
 }
 
 func (s *Store) jobsDump(ctx context.Context) (*model.JobsDump, error) {
-	now := s.now()
-	s.mu.RLock()
-	cached := s.dump
-	s.mu.RUnlock()
-	if cached.value != nil && now.Sub(cached.checkedAt) < s.dumpRefresh {
-		return cached.value, nil
-	}
-
-	s.dumpLoad.Lock()
-	defer s.dumpLoad.Unlock()
-	now = s.now()
-	s.mu.RLock()
-	cached = s.dump
-	s.mu.RUnlock()
-	if cached.value != nil && now.Sub(cached.checkedAt) < s.dumpRefresh {
-		return cached.value, nil
-	}
-
-	body, err := s.readSource(ctx, s.dumpSource, maxDumpBytes)
-	if err == nil {
-		var dump model.JobsDump
-		err = json.Unmarshal(body, &dump)
-		if err != nil {
-			err = fmt.Errorf("decode jobs dump: %w", err)
-		} else if dump.Jobs == nil {
-			err = errors.New("decode jobs dump: missing jobs array")
-		} else {
-			if dump.Count == 0 && len(dump.Jobs) > 0 {
-				dump.Count = len(dump.Jobs)
-			}
-			s.mu.Lock()
-			s.dump = dumpCache{value: &dump, checkedAt: now, loadedAt: now}
-			s.mu.Unlock()
-			return &dump, nil
-		}
-	}
-
-	s.mu.Lock()
-	s.dump.checkedAt = now
-	fallback := s.dump.value
-	s.mu.Unlock()
-	if fallback != nil {
-		return fallback, nil
-	}
-	return nil, err
+	return s.dump.get(ctx, s.now, s.dumpRefresh, loadRetryPause, s.loadJobs)
 }
 
+func (s *Store) loadJobs(ctx context.Context) (*model.JobsDump, error) {
+	body, err := s.readSource(ctx, s.dumpSource, maxDumpBytes)
+	if err != nil {
+		return nil, err
+	}
+	var dump model.JobsDump
+	if err := json.Unmarshal(body, &dump); err != nil {
+		return nil, fmt.Errorf("decode jobs dump: %w", err)
+	}
+	if dump.Jobs == nil {
+		return nil, errors.New("decode jobs dump: missing jobs array")
+	}
+	if dump.Count == 0 && len(dump.Jobs) > 0 {
+		dump.Count = len(dump.Jobs)
+	}
+	return &dump, nil
+}
+
+// companiesDump reports false while companies.json has never loaded. Older
+// releases do not publish it, so that answer stands for a whole interval.
 func (s *Store) companiesDump(ctx context.Context) ([]model.DumpCompany, bool) {
-	now := s.now()
-	s.mu.RLock()
-	cached := s.companies
-	s.mu.RUnlock()
-	if !cached.checkedAt.IsZero() && now.Sub(cached.checkedAt) < s.dumpRefresh {
-		return cached.value, cached.available
+	companies, err := s.companies.get(ctx, s.now, s.dumpRefresh, s.dumpRefresh, s.loadCompanies)
+	if err != nil {
+		return nil, false
 	}
+	return companies, true
+}
 
-	s.companiesLoad.Lock()
-	defer s.companiesLoad.Unlock()
-	now = s.now()
-	s.mu.RLock()
-	cached = s.companies
-	s.mu.RUnlock()
-	if !cached.checkedAt.IsZero() && now.Sub(cached.checkedAt) < s.dumpRefresh {
-		return cached.value, cached.available
-	}
-
-	var wrapper model.CompaniesDump
+func (s *Store) loadCompanies(ctx context.Context) ([]model.DumpCompany, error) {
 	body, err := s.readSource(ctx, s.companiesSource, maxAncillaryBytes)
-	if err == nil {
-		err = json.Unmarshal(body, &wrapper)
+	if err != nil {
+		return nil, err
 	}
-	available := err == nil && wrapper.Companies != nil
-	s.mu.Lock()
-	if available {
-		s.companies.value = wrapper.Companies
-		s.companies.available = true
-	} else if !s.companies.available {
-		s.companies.value = nil
+	var wrapper model.CompaniesDump
+	if err := json.Unmarshal(body, &wrapper); err != nil {
+		return nil, fmt.Errorf("decode companies dump: %w", err)
 	}
-	s.companies.checkedAt = now
-	out := s.companies
-	s.mu.Unlock()
-	return out.value, out.available
+	if wrapper.Companies == nil {
+		return nil, errors.New("decode companies dump: missing companies array")
+	}
+	return wrapper.Companies, nil
 }
 
 func (s *Store) HealthSnapshot(ctx context.Context) (*HealthSnapshot, error) {
-	now := s.now()
-	s.mu.RLock()
-	cached := s.health
-	s.mu.RUnlock()
-	if cached.value != nil && now.Sub(cached.checkedAt) < s.dumpRefresh {
-		return cached.value, nil
-	}
+	return s.health.get(ctx, s.now, s.dumpRefresh, loadRetryPause, s.loadHealth)
+}
 
-	s.healthLoad.Lock()
-	defer s.healthLoad.Unlock()
-	now = s.now()
-	s.mu.RLock()
-	cached = s.health
-	s.mu.RUnlock()
-	if cached.value != nil && now.Sub(cached.checkedAt) < s.dumpRefresh {
-		return cached.value, nil
-	}
-
+func (s *Store) loadHealth(ctx context.Context) (*HealthSnapshot, error) {
 	body, err := s.readSource(ctx, s.healthSource, maxAncillaryBytes)
-	if err == nil {
-		var snapshot HealthSnapshot
-		err = json.Unmarshal(body, &snapshot)
-		if err != nil {
-			err = fmt.Errorf("decode health snapshot: %w", err)
-		} else {
-			var presence struct {
-				Stats            json.RawMessage `json:"stats"`
-				RecentIngestRuns json.RawMessage `json:"recent_ingest_runs"`
-			}
-			if json.Unmarshal(body, &presence) != nil || len(presence.Stats) == 0 || string(presence.Stats) == "null" || snapshot.RecentIngestRuns == nil {
-				err = errors.New("decode health snapshot: missing stats or recent_ingest_runs")
-			} else {
-				s.mu.Lock()
-				s.health = healthCache{value: &snapshot, checkedAt: now}
-				s.mu.Unlock()
-				return &snapshot, nil
-			}
-		}
+	if err != nil {
+		return nil, err
 	}
-
-	s.mu.Lock()
-	s.health.checkedAt = now
-	fallback := s.health.value
-	s.mu.Unlock()
-	if fallback != nil {
-		return fallback, nil
+	var snapshot HealthSnapshot
+	if err := json.Unmarshal(body, &snapshot); err != nil {
+		return nil, fmt.Errorf("decode health snapshot: %w", err)
 	}
-	return nil, err
+	var presence struct {
+		Stats json.RawMessage `json:"stats"`
+	}
+	if json.Unmarshal(body, &presence) != nil || len(presence.Stats) == 0 || string(presence.Stats) == "null" || snapshot.RecentIngestRuns == nil {
+		return nil, errors.New("decode health snapshot: missing stats or recent_ingest_runs")
+	}
+	return &snapshot, nil
 }
