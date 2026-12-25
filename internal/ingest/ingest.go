@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"sync"
@@ -227,6 +228,10 @@ type Options struct {
 	// sends no probes; jobs already retired for a dead link stay retired
 	// either way while their board lists the same link.
 	ApplyProbe *ApplyProbeOptions
+	// CompanyLog, when set, gets one line per fetched company once its
+	// boards are read (company_log.go). It is a log only: nothing in it
+	// reaches the state or the summary.
+	CompanyLog io.Writer
 }
 
 // SyncRegistry is syncRegistryIntoState: registry companies become company
@@ -449,6 +454,8 @@ func Run(ctx context.Context, st *state.State, opts Options) (Summary, error) {
 						results[k] = fetched{err: fmt.Errorf("%v", p)}
 					}
 				}()
+				ctx, requests := fetch.CountRequests(ctx)
+				defer logCompany(opts.CompanyLog, c.Slug, c.ATS, requests, time.Now())
 				tokens := append([]string{c.BoardToken}, extraBoards[c.Slug]...)
 				raw, expired, err := FetchCompanyBoards(ctx, c.ATS, tokens, opts.Fetch)
 				results[k] = fetched{raw, expired, err}
