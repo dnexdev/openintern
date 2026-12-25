@@ -26,8 +26,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // Paths relative to the repository root.
@@ -394,6 +397,35 @@ func copyTree(root string, files []string) (string, error) {
 		}
 	}
 	return tmp, nil
+}
+
+// parallel calls do(0) to do(n-1), GOMAXPROCS at a time. After a failure it
+// starts nothing new; it returns the error of the lowest failed index.
+func parallel(n int, do func(int) error) error {
+	errs := make([]error, n)
+	var next atomic.Int64
+	var failed atomic.Bool
+	var wg sync.WaitGroup
+	for range min(n, runtime.GOMAXPROCS(0)) {
+		wg.Go(func() {
+			for !failed.Load() {
+				i := int(next.Add(1)) - 1
+				if i >= n {
+					return
+				}
+				if errs[i] = do(i); errs[i] != nil {
+					failed.Store(true)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // jsTrim is String.prototype.trim.

@@ -133,32 +133,52 @@ func (g *Gate) BendMutants(ctx context.Context) error {
 			return fail("the unmutated proof tree does not check:\n%s", r.combined())
 		}
 	}
-	var survivors []string
-	for _, m := range rows {
+	survivors, err := g.runMutants(rows, "bend", func(m Mutant) (bool, error) {
 		tmp, err := copyTree(g.Root, tree)
 		if err != nil {
-			return err
+			return false, err
 		}
+		defer os.RemoveAll(tmp)
 		if err := m.apply(tmp); err != nil {
-			os.RemoveAll(tmp)
-			return err
+			return false, err
 		}
 		r, err := g.bend(ctx, tmp, ProofFile)
-		os.RemoveAll(tmp)
 		if err != nil {
-			return err
+			return false, err
 		}
-		ok := passed(r.status, r.combined(), false)
-		g.report(ok, "bend", m.Why)
-		if ok {
-			survivors = append(survivors, m.Why)
-		}
+		return passed(r.status, r.combined(), false), nil
+	})
+	if err != nil {
+		return err
 	}
-	if len(survivors) > 0 {
-		return fail("%d Bend mutant(s) survived; strengthen LAWS.bend", len(survivors))
+	if survivors > 0 {
+		return fail("%d Bend mutant(s) survived; strengthen LAWS.bend", survivors)
 	}
 	fmt.Fprintf(g.out(), "proofs: all %d Bend mutants killed\n", len(rows))
 	return nil
+}
+
+// runMutants runs every row through survived, several at a time, reports the
+// results in table order and returns how many survived. An error stops the run:
+// a mutant that could not be tried is never counted as killed.
+func (g *Gate) runMutants(rows []Mutant, kind string, survived func(Mutant) (bool, error)) (int, error) {
+	alive := make([]bool, len(rows))
+	err := parallel(len(rows), func(i int) error {
+		var err error
+		alive[i], err = survived(rows[i])
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	survivors := 0
+	for i, m := range rows {
+		g.report(alive[i], kind, m.Why)
+		if alive[i] {
+			survivors++
+		}
+	}
+	return survivors, nil
 }
 
 func (g *Gate) report(survived bool, kind, why string) {
@@ -194,31 +214,29 @@ func (g *Gate) GoMutants(ctx context.Context) error {
 			return fail("go test ./%s fails without any mutant:\n%s", ProvenPackage, out)
 		}
 	}
-	var survivors []string
-	for _, m := range rows {
+	survivors, err := g.runMutants(rows, "go", func(m Mutant) (bool, error) {
 		tmp, err := copyTree(g.Root, files)
 		if err != nil {
-			return err
+			return false, err
 		}
+		defer os.RemoveAll(tmp)
 		if err := m.apply(tmp); err != nil {
-			os.RemoveAll(tmp)
-			return err
+			return false, err
 		}
 		out, status, err := goTest(ctx, tmp)
-		os.RemoveAll(tmp)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if status != 0 && isBuildFailure(out) {
-			return fail("Go mutant %q does not compile:\n%s", m.Why, out)
+			return false, fail("Go mutant %q does not compile:\n%s", m.Why, out)
 		}
-		g.report(status == 0, "go", m.Why)
-		if status == 0 {
-			survivors = append(survivors, m.Why)
-		}
+		return status == 0, nil
+	})
+	if err != nil {
+		return err
 	}
-	if len(survivors) > 0 {
-		return fail("%d Go mutant(s) survived; strengthen the tests in %s", len(survivors), ProvenPackage)
+	if survivors > 0 {
+		return fail("%d Go mutant(s) survived; strengthen the tests in %s", survivors, ProvenPackage)
 	}
 	fmt.Fprintf(g.out(), "proofs: all %d Go mutants killed\n", len(rows))
 	return nil
