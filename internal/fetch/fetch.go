@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -128,6 +129,24 @@ func transportFrom(ctx context.Context) http.RoundTripper {
 		return rt
 	}
 	return http.DefaultTransport
+}
+
+// CountRequests returns a context that counts the HTTP requests made under
+// it: every attempt and every redirect hop, answered or not. The requests
+// themselves are unchanged; they go to the transport ctx already had.
+func CountRequests(ctx context.Context) (context.Context, *atomic.Int64) {
+	n := new(atomic.Int64)
+	return WithRoundTripper(ctx, countingTransport{transportFrom(ctx), n}), n
+}
+
+type countingTransport struct {
+	next http.RoundTripper
+	n    *atomic.Int64
+}
+
+func (c countingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	c.n.Add(1)
+	return c.next.RoundTrip(req)
 }
 
 // RetryAfterMs parses a Retry-After header (delta-seconds or an HTTP date)

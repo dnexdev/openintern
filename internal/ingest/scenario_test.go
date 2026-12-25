@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -157,7 +158,11 @@ func TestScenarioMatchesTypeScript(t *testing.T) {
 				if name != "empty" {
 					n += 0x40000000
 				}
+				// The company log is on, as in production: the recorded
+				// hashes show it leaves state and summary as they were.
+				var companyLog bytes.Buffer
 				opts := Options{
+					CompanyLog:        &companyLog,
 					Fetch:             fakeFetcher(boards, day),
 					Now:               now,
 					NewID:             func() string { n++; return fmt.Sprintf("%x-0000-4000-8000-000000000000", n-1) },
@@ -171,6 +176,9 @@ func TestScenarioMatchesTypeScript(t *testing.T) {
 				}
 				if err := state.Write(dir, st); err != nil {
 					t.Fatalf("day %d: %v", d, err)
+				}
+				if lines := bytes.Count(companyLog.Bytes(), []byte("\n")); lines != len(sum.Funnel) {
+					t.Errorf("day %d: %d company log lines for %d fetched companies", d, lines, len(sum.Funnel))
 				}
 				got := map[string][]byte{
 					"summary.json": sum.JSON(),

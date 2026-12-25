@@ -126,6 +126,7 @@ func runIngest(args []string) error {
 		Only:              ingest.OnlySlugs(os.Getenv("OPENINTERN_ONLY_SLUGS")),
 		EnforceApplyHosts: registry.ApplyHostModeFromEnv() == registry.ApplyHostsEnforce,
 		Shadow:            shadowResults,
+		CompanyLog:        os.Stderr,
 	}
 	// OPENINTERN_APPLY_PROBE=1 checks apply links and retires jobs whose link
 	// stays dead (internal/applycheck); the Ingest workflow sets it.

@@ -215,3 +215,20 @@ func TestFailureCarriesRetryAfter(t *testing.T) {
 		}
 	}
 }
+
+// CountRequests counts every attempt, refused ones included, and leaves the
+// transport the context already had in place.
+func TestCountRequests(t *testing.T) {
+	base := WithRoundTripper(context.Background(), statusRoundTripper{429, http.Header{"Retry-After": {"0"}}})
+	ctx, n := CountRequests(base)
+	other, m := CountRequests(base)
+	if _, err := Request(ctx, "https://board.example/jobs", Options{Attempts: 3}); err == nil {
+		t.Fatal("want the stub's 429")
+	}
+	if _, err := Request(other, "https://board.example/jobs", Options{Attempts: 1}); err == nil {
+		t.Fatal("want the stub's 429")
+	}
+	if n.Load() != 3 || m.Load() != 1 {
+		t.Errorf("counted %d and %d requests, want 3 and 1", n.Load(), m.Load())
+	}
+}
