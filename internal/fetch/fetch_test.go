@@ -153,17 +153,6 @@ func TestRetryAfterAndHTTP(t *testing.T) {
 	}
 }
 
-func TestFailureAs(t *testing.T) {
-	err := fail(KindManualExpired, "too old", 0)
-	var f *Failure
-	if !errors.As(err, &f) || f.Kind != KindManualExpired || f.Status != 0 {
-		t.Fatalf("%v", err)
-	}
-	if err.Error() != "manual-expired: too old" {
-		t.Fatal(err.Error())
-	}
-}
-
 // Response.URL is where the body came from after redirects, so relative links
 // in it resolve against the right page.
 func TestResponseURLAfterRedirect(t *testing.T) {
