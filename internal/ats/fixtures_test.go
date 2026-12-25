@@ -136,9 +136,11 @@ func TestFixturesMatchTypeScript(t *testing.T) {
 				rt.byKey[key] = append(rt.byKey[key], r)
 			}
 			ctx := withoutPacing(fetch.WithRoundTripper(context.Background(), rt))
-			// The goldens were recorded before the Workday adapter learned to
-			// skip details of titles the classifier rejects (workday_test.go).
-			ctx = withAllWorkdayDetails(ctx)
+			// The goldens are the TypeScript adapters' output, which loaded
+			// every posting's details. The Workday, SmartRecruiters and
+			// Rippling adapters now skip those of titles the classifier
+			// rejects (workday_test.go, detail_skip_test.go).
+			ctx = withAllDetails(ctx)
 			jobs, err := Fetch(ctx, fx.ATS, fx.Token)
 
 			goldenRaw, rerr := os.ReadFile(filepath.Join("testdata/fixtures", name+".golden.json"))

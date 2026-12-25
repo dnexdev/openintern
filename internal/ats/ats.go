@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dnexdev/openintern/internal/classify"
 	"github.com/dnexdev/openintern/internal/fetch"
 	"github.com/dnexdev/openintern/internal/model"
 	"github.com/dnexdev/openintern/internal/state/jsjson"
@@ -183,17 +184,26 @@ func withoutPacing(ctx context.Context) context.Context {
 	return context.WithValue(ctx, noPacingKey{}, true)
 }
 
-type allWorkdayDetailsKey struct{}
+type allDetailsKey struct{}
 
-// withAllWorkdayDetails makes the Workday adapter load every posting's
-// details, as the TypeScript adapter did (fixture parity tests).
-func withAllWorkdayDetails(ctx context.Context) context.Context {
-	return context.WithValue(ctx, allWorkdayDetailsKey{}, true)
+// withAllDetails makes the Workday, SmartRecruiters and Rippling adapters
+// load every posting's details, as the TypeScript adapters did (fixture
+// parity tests).
+func withAllDetails(ctx context.Context) context.Context {
+	return context.WithValue(ctx, allDetailsKey{}, true)
 }
 
-func allWorkdayDetails(ctx context.Context) bool {
-	on, _ := ctx.Value(allWorkdayDetailsKey{}).(bool)
+func allDetails(ctx context.Context) bool {
+	on, _ := ctx.Value(allDetailsKey{}).(bool)
 	return on
+}
+
+// skipDetail reports whether a posting's detail request can be left out:
+// the classifier rejects the list title before it reads a description, so
+// the list entry is all the plan needs. An entry without a title says
+// nothing about the posting and keeps its detail request.
+func skipDetail(ctx context.Context, listTitle string) bool {
+	return !allDetails(ctx) && listTitle != "" && !classify.PassesInternshipTitleGate(listTitle)
 }
 
 // pause is the TypeScript sleep(ms) between pages.
