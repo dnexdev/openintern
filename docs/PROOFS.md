@@ -58,6 +58,9 @@ go run ./cmd/openintern proofs build    # check, then regenerate vectors.json
 go run ./cmd/openintern proofs mutants  # every row in mutants.tsv must fail
 ```
 
+`cmd/proofs` is the same gate as its own small program (`go run ./cmd/proofs
+check`); CI builds that one because it compiles faster from a cold cache.
+
 A pass needs bend's exit status 0 and exactly its success output. The Go
 proof gate also rejects `@unsafe` defs, foreign `import "./x.js"` code, hub
 packages, imports from outside the proof tree, and any `main` or IO in the
