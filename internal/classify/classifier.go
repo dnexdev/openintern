@@ -17,30 +17,30 @@ import (
 )
 
 var (
-	internshipTitleRE  = regexp.MustCompile(`(?i)\b(intern|internship|co-?op|coop|apprentice(ship)?|project\s+intern|campus\s+\w+\s+intern|year\s+at\s+\w+)\b`)
+	internshipTitleRE  = compile(`(?i)\b(intern|internship|co-?op|coop|apprentice(ship)?|project\s+intern|campus\s+\w+\s+intern|year\s+at\s+\w+)\b`).word("intern", "co-op", "coop", "apprentice", "year")
 	excludeSeniorityRE = regexp.MustCompile(`(?i)\b(senior|staff|principal|director|lead|head of|vp\b|vice president|chief|architect)\b`)
 	excludeManagerRE   = regexp.MustCompile(`(?i)\bmanager\b`)
 	allowedManagerRE   = regexp.MustCompile(`(?i)\b(product|program|project|technical\s*program)\s*managers?\b`)
 	negativeDomainRE   = regexp.MustCompile(`(?i)\b(marketing|sales|\bsdr\b|account\s*(executive|manager)|hr\b|human\s*resources|people\s*(ops|operations|team)?|talent|recruit(er|ing|ment)|finance|financial|accounting|accountant|audit|tax\b|legal|paralegal|counsel|customer\s*(success|support|service|experience)|technical\s*support|business\s*development|bd\b|partnerships?|community|content|copywrit|social\s*media|brand|communications?|pr\b|public\s*relations|government\s*affairs|policy|events?\s*(coordinator|manager|intern)|admin(istrative)?|office\s*(manager|coordinator)|executive\s*assistant|retail|store|warehouse|logistics|supply\s*chain|procurement|facilities|culinary|barista|driver|electrician|plumber|hvac|mechanic|weld(er|ing)?|machinist|assembler|janitor|custodian|landscap|nurse|clinical|pharmac|industrial\s*engineer(ing)?|process\s*engineer(ing)?|manufacturing\s*engineer(ing)?|mechanical\s*engineer(ing)?|civil\s*engineer(ing)?|chemical\s*engineer(ing)?|quality\s*engineer(ing)?|tires?\b|lab\s*(technician|tech|assistant)|production\s*engineer(ing)?|trade\s*compliance|network\s*strategy|business\s*operations|(?:platform|business|content|marketing|growth|commercial|sales|brand|product)\s+strategy|product\s*operations|program\s*management|project\s*management|user\s*research|ux\s*(research|design))\b`)
 	genericTechTitleRE = regexp.MustCompile(`(?i)\b(engineer(?:ing)?|technical|technology|computer\s+science|computing|systems)\s+(?:intern(?:ship)?|co-?op|coop|apprentice)\b|\b(?:intern(?:ship)?|co-?op|coop|apprentice)[,\s-]+(?:engineer(?:ing)?|technical|technology|computer\s+science|computing|systems)\b`)
 	remoteRE           = regexp.MustCompile(`(?i)\bremote\b|\bwfh\b|work from home|anywhere`)
-	termRE             = regexp.MustCompile(`(?i)\b(winter|spring|summer|fall|autumn)\b`)
-	termYearRE         = regexp.MustCompile(`(?i)\b(winter|spring|summer|fall|autumn)\s+(20\d{2})\b`)
-	monthRangeRE       = regexp.MustCompile(`(?i)\b(\d{1,2})\s*(?:to|-|–|—)\s*(\d{1,2})\s*months?\b`)
-	monthSingleRE      = regexp.MustCompile(`(?i)\b(\d{1,2})\s*[-–—]?\s*months?\b`)
-	weekRangeRE        = regexp.MustCompile(`(?i)\b(\d{1,2})\s*(?:to|-|–|—)\s*(\d{1,2})\s*weeks?\b`)
-	weekSingleRE       = regexp.MustCompile(`(?i)\b(\d{1,2})\s*[-–—]?\s*weeks?\b`)
-	classOfRE          = regexp.MustCompile(`(?i)\bclass of\s+(20\d{2})\b`)
-	startYearRE        = regexp.MustCompile(`(?i)\b(20\d{2})\s+start\b|\bstart(?:ing|s)?\s+(?:in\s+)?(20\d{2})\b`)
-	nearInternRE       = regexp.MustCompile(`(?i)\b(20\d{2})\b[^.]{0,40}\b(?:intern|internship|co-?op|coop|apprentice)`)
-	afterInternRE      = regexp.MustCompile(`(?i)\b(?:intern|internship|co-?op|coop|apprentice)[^.]{0,40}\b(20\d{2})\b`)
+	termRE             = compile(`(?i)\b(winter|spring|summer|fall|autumn)\b`).word("winter", "spring", "summer", "fall", "autumn")
+	termYearRE         = compile(`(?i)\b(winter|spring|summer|fall|autumn)\s+(20\d{2})\b`).word("winter", "spring", "summer", "fall", "autumn")
+	monthRangeRE       = compile(`(?i)\b(\d{1,2})\s*(?:to|-|–|—)\s*(\d{1,2})\s*months?\b`).part("month")
+	monthSingleRE      = compile(`(?i)\b(\d{1,2})\s*[-–—]?\s*months?\b`).part("month")
+	weekRangeRE        = compile(`(?i)\b(\d{1,2})\s*(?:to|-|–|—)\s*(\d{1,2})\s*weeks?\b`).part("week")
+	weekSingleRE       = compile(`(?i)\b(\d{1,2})\s*[-–—]?\s*weeks?\b`).part("week")
+	classOfRE          = compile(`(?i)\bclass of\s+(20\d{2})\b`).word("class of")
+	startYearRE        = compile(`(?i)\b(20\d{2})\s+start\b|\bstart(?:ing|s)?\s+(?:in\s+)?(20\d{2})\b`).word("start")
+	nearInternRE       = compile(`(?i)\b(20\d{2})\b[^.]{0,40}\b(?:intern|internship|co-?op|coop|apprentice)`).word("20")
+	afterInternRE      = compile(`(?i)\b(?:intern|internship|co-?op|coop|apprentice)[^.]{0,40}\b(20\d{2})\b`).word("20")
 )
 
 // PassesInternshipTitleGate is the title-only first step of IsTechInternship:
 // when it is false, IsTechInternship is false whatever the description says.
 // Adapters use it to skip fetching descriptions they would throw away.
 func PassesInternshipTitleGate(title string) bool {
-	return internshipTitleRE.MatchString(title) && !excludeSeniorityRE.MatchString(title) &&
+	return internshipTitleRE.match(title, fold(title)) && !excludeSeniorityRE.MatchString(title) &&
 		!(excludeManagerRE.MatchString(title) && !allowedManagerRE.MatchString(title)) &&
 		!negativeDomainRE.MatchString(title)
 }
@@ -114,7 +114,7 @@ func normalizeTermWord(raw string) string {
 // ExtractTerms returns canonical seasons in board filter order.
 func ExtractTerms(text string) []string {
 	found := make(map[string]bool)
-	for _, match := range termRE.FindAllStringSubmatch(text, -1) {
+	for _, match := range termRE.findAllSubmatch(text, fold(text)) {
 		found[normalizeTermWord(match[1])] = true
 	}
 	out := make([]string, 0, len(found))
@@ -157,7 +157,7 @@ func ExtractTermYears(text string, cohortYear *int, now ...time.Time) []model.Te
 			pairs[term+":"+strconv.Itoa(year)] = model.TermYear{Term: term, Year: year}
 		}
 	}
-	for _, match := range termYearRE.FindAllStringSubmatch(text, -1) {
+	for _, match := range termYearRE.findAllSubmatch(text, fold(text)) {
 		add(normalizeTermWord(match[1]), parseSmallDecimal(match[2]))
 	}
 	if cohortYear != nil {
@@ -258,8 +258,9 @@ func parseFirstYear(match []string, now time.Time) *int {
 // ExtractCohortYear extracts a plausible program year near internship wording.
 func ExtractCohortYear(text string, now ...time.Time) *int {
 	clock := optionalNow(now)
-	for _, re := range []*regexp.Regexp{termYearRE, classOfRE, startYearRE, nearInternRE, afterInternRE} {
-		if year := parseFirstYear(re.FindStringSubmatch(text), clock); year != nil {
+	folded := fold(text)
+	for _, re := range []*pattern{termYearRE, classOfRE, startYearRE, nearInternRE, afterInternRE} {
+		if year := parseFirstYear(re.findSubmatch(text, folded), clock); year != nil {
 			return year
 		}
 	}
@@ -280,13 +281,14 @@ func addDurationRange(found map[int]bool, a, b int) {
 // ExtractDurationMonthsList returns duration values in months. Month ranges
 // expand inclusively; week values are used only when no month value exists.
 func ExtractDurationMonthsList(text string) []int {
+	folded := fold(text)
 	found := make(map[int]bool)
 	covered := make([][2]int, 0)
-	for _, loc := range monthRangeRE.FindAllStringSubmatchIndex(text, -1) {
+	for _, loc := range monthRangeRE.findAllSubmatchIndex(text, folded) {
 		covered = append(covered, [2]int{loc[0], loc[1]})
 		addDurationRange(found, parseSmallDecimal(text[loc[2]:loc[3]]), parseSmallDecimal(text[loc[4]:loc[5]]))
 	}
-	for _, loc := range monthSingleRE.FindAllStringSubmatchIndex(text, -1) {
+	for _, loc := range monthSingleRE.findAllSubmatchIndex(text, folded) {
 		inside := false
 		for _, span := range covered {
 			if loc[0] >= span[0] && loc[0] < span[1] {
@@ -302,13 +304,13 @@ func ExtractDurationMonthsList(text string) []int {
 		}
 	}
 	if len(found) == 0 {
-		for _, loc := range weekRangeRE.FindAllStringSubmatchIndex(text, -1) {
+		for _, loc := range weekRangeRE.findAllSubmatchIndex(text, folded) {
 			a := int(math.Round(float64(parseSmallDecimal(text[loc[2]:loc[3]])) / 4.345))
 			b := int(math.Round(float64(parseSmallDecimal(text[loc[4]:loc[5]])) / 4.345))
 			addDurationRange(found, a, b)
 		}
 		if len(found) == 0 {
-			for _, loc := range weekSingleRE.FindAllStringSubmatchIndex(text, -1) {
+			for _, loc := range weekSingleRE.findAllSubmatchIndex(text, folded) {
 				months := int(math.Round(float64(parseSmallDecimal(text[loc[2]:loc[3]])) / 4.345))
 				if months >= 1 && months <= 24 {
 					found[months] = true
@@ -335,35 +337,36 @@ func ExtractDurationMonths(text string) *int {
 
 type rolePattern struct {
 	role string
-	re   *regexp.Regexp
+	*pattern
 }
 
 var rolePatterns = []rolePattern{
-	{"fullstack", regexp.MustCompile(`(?i)\b(full[\s-]?stack)\b`)},
-	{"frontend", regexp.MustCompile(`(?i)\b(frontend|front[\s-]?end|ui\s+engineer|web\s+(developer|engineer)|react|next\.?js)\b`)},
-	{"backend", regexp.MustCompile(`(?i)\b(backend|back[\s-]?end|server[\s-]?side|api\s+engineer|distributed\s+systems)\b`)},
-	{"ml", regexp.MustCompile(`(?i)\b(machine learning|\bml\b|deep learning|\bai\b|artificial intelligence|llm|nlp|natural language|computer vision|applied scientist)\b`)},
-	{"data", regexp.MustCompile(`(?i)\b(data\s*(science|scientist|engineer|analytics|analyst)|analytics|business intelligence)\b`)},
-	{"mobile", regexp.MustCompile(`(?i)\b(mobile|\bios\b|android|react native|flutter)\b`)},
-	{"security", regexp.MustCompile(`(?i)\b(security|cyber|infosec|appsec|privacy\s+engineer)\b`)},
-	{"devops", regexp.MustCompile(`(?i)\b(devops|sre|site reliability|infrastructure|platform\s+engineer|cloud\s+engineer|network\s+engineer)\b`)},
-	{"hardware", regexp.MustCompile(`(?i)\b(hardware|firmware|embedded|fpga|asic|robotics|silicon|semiconductor|rtl|vlsi|chip\s+design|electrical\s+engineer)\b`)},
-	{"quant", regexp.MustCompile(`(?i)\b(quant|quantitative)\b`)},
-	{"product", regexp.MustCompile(`(?i)\b(product\s*manager|technical\s+product|\bpm\b|product\s+intern)\b`)},
-	{"research", regexp.MustCompile(`(?i)\b(research\s+(engineer|scientist)|(?:ai|ml|machine learning|computer vision|quantitative|software)\s+research)\b`)},
-	{"software", regexp.MustCompile(`(?i)\b(software|swe|sde|developer|programming|algorithm\s+engineer|full[\s-]?stack|forward\s+deployed\s+engineer)\b`)},
+	{"fullstack", compile(`(?i)\b(full[\s-]?stack)\b`).word("full")},
+	{"frontend", compile(`(?i)\b(frontend|front[\s-]?end|ui\s+engineer|web\s+(developer|engineer)|react|next\.?js)\b`).word("front", "ui", "web", "react", "next")},
+	{"backend", compile(`(?i)\b(backend|back[\s-]?end|server[\s-]?side|api\s+engineer|distributed\s+systems)\b`).word("back", "server", "api", "distributed")},
+	{"ml", compile(`(?i)\b(machine learning|\bml\b|deep learning|\bai\b|artificial intelligence|llm|nlp|natural language|computer vision|applied scientist)\b`).word("machine learning", "ml", "deep learning", "ai", "artificial intelligence", "llm", "nlp", "natural language", "computer vision", "applied scientist")},
+	{"data", compile(`(?i)\b(data\s*(science|scientist|engineer|analytics|analyst)|analytics|business intelligence)\b`).word("data", "analytics", "business intelligence")},
+	{"mobile", compile(`(?i)\b(mobile|\bios\b|android|react native|flutter)\b`).word("mobile", "ios", "android", "react native", "flutter")},
+	{"security", compile(`(?i)\b(security|cyber|infosec|appsec|privacy\s+engineer)\b`).word("security", "cyber", "infosec", "appsec", "privacy")},
+	{"devops", compile(`(?i)\b(devops|sre|site reliability|infrastructure|platform\s+engineer|cloud\s+engineer|network\s+engineer)\b`).word("devops", "sre", "site reliability", "infrastructure", "platform", "cloud", "network")},
+	{"hardware", compile(`(?i)\b(hardware|firmware|embedded|fpga|asic|robotics|silicon|semiconductor|rtl|vlsi|chip\s+design|electrical\s+engineer)\b`).word("hardware", "firmware", "embedded", "fpga", "asic", "robotics", "silicon", "semiconductor", "rtl", "vlsi", "chip", "electrical")},
+	{"quant", compile(`(?i)\b(quant|quantitative)\b`).word("quant")},
+	{"product", compile(`(?i)\b(product\s*manager|technical\s+product|\bpm\b|product\s+intern)\b`).word("product", "pm")},
+	{"research", compile(`(?i)\b(research\s+(engineer|scientist)|(?:ai|ml|machine learning|computer vision|quantitative|software)\s+research)\b`).word("research")},
+	{"software", compile(`(?i)\b(software|swe|sde|developer|programming|algorithm\s+engineer|full[\s-]?stack|forward\s+deployed\s+engineer)\b`).word("software", "swe", "sde", "developer", "programming", "algorithm", "full", "forward")},
 }
 
-var researchRE = regexp.MustCompile(`(?i)\bresearch\b`)
+var researchRE = compile(`(?i)\bresearch\b`).word("research")
 
 func rolesIn(text string) map[string]bool {
 	found := make(map[string]bool)
-	for _, pattern := range rolePatterns {
-		if pattern.re.MatchString(text) {
-			found[pattern.role] = true
+	folded := fold(text)
+	for _, role := range rolePatterns {
+		if role.match(text, folded) {
+			found[role.role] = true
 		}
 	}
-	if researchRE.MatchString(text) && (found["software"] || found["data"] || found["ml"] || found["hardware"] || found["quant"]) {
+	if researchRE.match(text, folded) && (found["software"] || found["data"] || found["ml"] || found["hardware"] || found["quant"]) {
 		found["research"] = true
 	}
 	return found
