@@ -1,9 +1,9 @@
 {
   "generatedAt": "2026-11-14T12:00:00.000Z",
-  "jobs": 1281,
+  "jobs": 1280,
   "companies": 183,
   "byAts": {
-    "greenhouse": 318,
+    "greenhouse": 317,
     "workday": 248,
     "smartrecruiters": 88,
     "ashby": 94,
@@ -24,7 +24,7 @@
       "bytes": 423
     },
     "companies.json": {
-      "sha256": "6a9509bff43590bdfc05c99a16490724310703cf1d6d8eb51f75cfdebb80832c",
+      "sha256": "24ce36a54ccaf587e0606e4097bc686f157257abad71405d57ce9f12b6546fd5",
       "bytes": 54257
     },
     "denylist.json": {
@@ -36,20 +36,20 @@
       "bytes": 54866
     },
     "jobs.csv": {
-      "sha256": "b5998a5a0c5c2c5888e0da63109c129146e4d381f853829147ab9c3a99b1960f",
-      "bytes": 1001913
+      "sha256": "fce9cc61cb5efb0aeae30ea329a44b85234aa9883e7eea7e21fe42f0c5a1bf9a",
+      "bytes": 1001125
     },
     "jobs.csv.gz": {
-      "sha256": "13347430ac26900d9d322c04c6b2da0d0ac1a36d4126d177617b04b0a35f41e9",
-      "bytes": 310603
+      "sha256": "7f201128dd00689174078258a3652c2689c409373c6a914521e56c77b53ead20",
+      "bytes": 307435
     },
     "jobs.json": {
-      "sha256": "d025f45707502ce281a50dd10e8d23a5f8c64c4a65bddf8b18f330151c1ac602",
-      "bytes": 1905804
+      "sha256": "876e5920b6654e8505a768a7e9a85521e406a0bf196489ea761b969fce169243",
+      "bytes": 1904298
     },
     "jobs.json.gz": {
-      "sha256": "13d0b3a11875eda04cac488b6b6a0a4ca3d5d4c9b79dcc9f2871eccb8b71ed6a",
-      "bytes": 377908
+      "sha256": "566d5f106718af04ba53dcac536d9720869e8c2a6cf4a18e3aa01c82b334fb60",
+      "bytes": 374326
     }
   }
 }

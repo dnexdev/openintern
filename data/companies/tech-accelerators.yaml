@@ -167,8 +167,8 @@ companies:
     website_url: http://shipbob.com
   - name: Hive
     slug: hive
-    ats: greenhouse
-    board_token: hive
+    ats: ashby
+    board_token: hive.co
     website_url: http://www.hive.co
   - name: Notable Labs
     slug: notable-labs
@@ -356,8 +356,8 @@ companies:
     website_url: https://podium.com
   - name: "Apollo.io"
     slug: apolloio
-    ats: greenhouse
-    board_token: apolloio
+    ats: ashby
+    board_token: apollo
     website_url: https://www.apollo.io/
   - name: Thunkable
     slug: thunkable
@@ -547,7 +547,7 @@ companies:
     website_url: https://www.wiz.io
   - name: Cribl
     slug: cribl
-    ats: greenhouse
+    ats: ashby
     board_token: cribl
     website_url: https://cribl.io
   - name: Gong
