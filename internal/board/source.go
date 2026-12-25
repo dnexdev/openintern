@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dnexdev/openintern/internal/model"
@@ -69,6 +70,12 @@ type Store struct {
 	companiesLoad sync.Mutex
 	healthLoad    sync.Mutex
 	killLoad      sync.Mutex
+
+	// The public job set shared by requests (live.go). shareLive is false
+	// when a caller replaced a publishing rule: its answers cannot be kept.
+	liveCache atomic.Pointer[liveSet]
+	liveBuild sync.Mutex
+	shareLive bool
 }
 
 // NewStore creates a dump-backed store. It does not perform I/O until the
@@ -126,6 +133,7 @@ func NewStore(opts Options) *Store {
 		isDelisted:           opts.IsDelisted,
 		isPublic:             opts.IsPublic,
 	}
+	s.shareLive = opts.IsPublic == nil && opts.IsDelisted == nil && opts.ApplyURLAllowed == nil
 	s.fillDefaults()
 	return s
 }

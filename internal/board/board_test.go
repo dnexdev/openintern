@@ -130,7 +130,7 @@ func TestFamiliesGroupAndDiversify(t *testing.T) {
 		familyTestJob("b1", "b", "family-b1", "Third", "2026-11-25T01:00:00.000Z"),
 		familyTestJob("a3", "a", "family-a1", "Role", "2026-11-25T00:00:00.000Z"),
 	}
-	families := orderFamilies(familiesFromJobs(filterJobs(jobs, FamilyQuery{Sort: SortFirstSeen}), FamilyQuery{Sort: SortFirstSeen}), SortFirstSeen)
+	families := orderFamilies(familiesFromJobs(newestFirst(jobs, SortFirstSeen), FamilyQuery{Sort: SortFirstSeen}), SortFirstSeen)
 	if got := []string{families[0].roleFamilyID, families[1].roleFamilyID, families[2].roleFamilyID}; !reflect.DeepEqual(got, []string{"family-a1", "family-b1", "family-a2"}) {
 		t.Fatalf("order = %v", got)
 	}
