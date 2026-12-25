@@ -30,6 +30,7 @@ base-power	jobs.ashbyhq.com	/base-power/	2026-10-23	seed
 beacon-software	jobs.ashbyhq.com	/beaconsoftware/	2026-10-23	seed
 bild-ai	jobs.ashbyhq.com	/bild-ai/	2026-10-23	seed
 bitmovin	bitmovin.com	/careers/	2026-11-27	employer careers host (Greenhouse redirect)
+bloomberg	bloomberg.avature.net	/careers/	2026-12-25	linked from bloomberg.com/company/what-we-do (Bloomberg's own site)
 bosch-home-comfort	jobs.smartrecruiters.com	/BoschGroup/	2026-10-23	seed
 bot-auto	job-boards.greenhouse.io	/botauto/	2026-10-23	seed
 braze	job-boards.greenhouse.io	/braze/	2026-10-23	seed
@@ -85,6 +86,7 @@ heron-power	jobs.ashbyhq.com	/heron-power/	2026-10-23	seed
 hitachi	hitachi.wd1.myworkdayjobs.com	/	2026-10-23	seed
 hubsis	jobs.ashbyhq.com	/hubs.is/	2026-10-23	seed
 imc	job-boards.eu.greenhouse.io	/imc/	2026-10-23	seed
+instacart	instacart.careers	/job/	2026-12-25	Greenhouse absolute_url for instacart's board; careers.instacart.com redirects to this site and company.instacart.com links to it
 instawork	job-boards.greenhouse.io	/instawork/	2026-10-23	seed
 institute-of-foundation-models	jobs.lever.co	/ifm-us/	2026-10-23	seed
 intel-intelwd1external	intel.wd1.myworkdayjobs.com	/	2026-10-23	seed
