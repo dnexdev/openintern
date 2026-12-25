@@ -14,10 +14,12 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Four jobs side by side, so a run takes as long as its slowest job.
+# Four jobs side by side, so a run takes as long as its slowest job. Each
+# normally ends within half a minute; the timeout stops one that hangs.
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -67,6 +69,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -90,6 +93,7 @@ jobs:
   bend:
     name: bend ${{ matrix.gate }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions: {}
     strategy:
       fail-fast: false
