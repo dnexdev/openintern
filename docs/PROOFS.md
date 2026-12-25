@@ -60,6 +60,9 @@ go run ./cmd/openintern proofs mutants  # every row in mutants.tsv must fail
 
 `cmd/proofs` is the same gate as its own small program (`go run ./cmd/proofs
 check`); CI builds that one because it compiles faster from a cold cache.
+CI runs it in three places at once (`.github/workflows/ci.yml`): `check` and
+`-only bend mutants` each in a `bend` job with no permissions and no cache,
+and `-only go mutants`, which never starts bend, in the `check` job.
 
 A pass needs bend's exit status 0 and exactly its success output. The Go
 proof gate also rejects `@unsafe` defs, foreign `import "./x.js"` code, hub
