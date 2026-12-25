@@ -108,6 +108,30 @@ func TestMetadataGoldens(t *testing.T) {
 	}
 }
 
+func TestSitemapUnavailableWithoutListings(t *testing.T) {
+	handler := parityHandler(t, func(options *board.Options) {
+		options.DumpSource = filepath.Join("testdata", "missing-jobs.json")
+	})
+	response := request(t, handler, "/sitemap.xml")
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if got := response.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q", got)
+	}
+	if got := response.Header().Get("Retry-After"); got != "60" {
+		t.Fatalf("Retry-After = %q", got)
+	}
+	if strings.Contains(response.Body.String(), "<urlset") {
+		t.Fatalf("an outage must not answer with a sitemap: %s", response.Body.String())
+	}
+
+	robots := request(t, handler, "/robots.txt")
+	if robots.Code != http.StatusOK {
+		t.Fatalf("robots.txt status = %d", robots.Code)
+	}
+}
+
 func TestAPIHeadersAndErrors(t *testing.T) {
 	handler := parityHandler(t, nil)
 	response := request(t, handler, "/api/v1/jobs?limit=1")

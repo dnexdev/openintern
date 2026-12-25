@@ -34,7 +34,15 @@ func sitemapURL(buf *bytes.Buffer, location, modified, frequency, priority strin
 }
 
 func (s *server) sitemap(w http.ResponseWriter, request *http.Request) {
-	entries, _ := s.store.SitemapEntries(request.Context(), 5000)
+	entries, err := s.store.SitemapEntries(request.Context(), 5000)
+	if err != nil {
+		// A sitemap without the listings tells a crawler they are all gone.
+		// Ask it to come back instead.
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, "Sitemap unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	var body bytes.Buffer
 	body.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
 	body.WriteString("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
