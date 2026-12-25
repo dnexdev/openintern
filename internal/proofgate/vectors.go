@@ -252,7 +252,11 @@ def main() -> IO(Unit):
   do IO<Unit>:
 `
 
-// run evaluates every pending call with bend, rerunning after each overflow.
+// vectorsPerProgram is how many calls one throwaway program makes. Small
+// programs run side by side and lose less work to an overflow.
+const vectorsPerProgram = 100
+
+// run evaluates every pending call with bend.
 func (g *vgen) run(ctx context.Context, gate *Gate) error {
 	tree, err := os.ReadDir(filepath.Join(gate.Root, BendDir))
 	if err != nil {
@@ -270,16 +274,34 @@ func (g *vgen) run(ctx context.Context, gate *Gate) error {
 	}
 	defer os.RemoveAll(tmp)
 
-	for start := len(g.results); start < len(g.calls); {
+	pending := g.calls[len(g.results):]
+	results := make([]outcome, len(pending))
+	chunks := (len(pending) + vectorsPerProgram - 1) / vectorsPerProgram
+	err = parallel(chunks, func(i int) error {
+		from := i * vectorsPerProgram
+		to := min(from+vectorsPerProgram, len(pending))
+		return gate.evaluate(ctx, tmp, fmt.Sprintf("vectors%d.bend", i), pending[from:to], results[from:to])
+	})
+	if err != nil {
+		return err
+	}
+	g.results = append(g.results, results...)
+	return nil
+}
+
+// evaluate fills results with the outcome of each call, from a program written
+// to dir/name. An overflow aborts the program, so the calls after it are rerun.
+func (g *Gate) evaluate(ctx context.Context, dir, name string, calls []bendCall, results []outcome) error {
+	for start := 0; start < len(calls); {
 		var src strings.Builder
 		src.WriteString(vectorsPrelude)
-		for _, c := range g.calls[start:] {
+		for _, c := range calls[start:] {
 			fmt.Fprintf(&src, "    IO.print(%s)\n", c.expr)
 		}
-		if err := os.WriteFile(filepath.Join(tmp, "vectors.bend"), []byte(src.String()), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src.String()), 0o644); err != nil {
 			return err
 		}
-		r, err := gate.bend(ctx, tmp, "vectors.bend")
+		r, err := g.bend(ctx, dir, name)
 		if err != nil {
 			return err
 		}
@@ -289,21 +311,18 @@ func (g *vgen) run(ctx context.Context, gate *Gate) error {
 		for sc.Scan() {
 			lines = append(lines, sc.Text())
 		}
-		want := len(g.calls) - start
-		switch {
-		case r.status == 0 && len(lines) == want && jsTrim(r.stderr) == "":
-			for _, l := range lines {
-				g.results = append(g.results, outcome{line: l})
-			}
-			start += want
-		case r.status != 0 && len(lines) < want && jsTrim(r.stderr) == bendOverflow:
-			for _, l := range lines {
-				g.results = append(g.results, outcome{line: l})
-			}
-			g.results = append(g.results, outcome{overflow: true})
-			start += len(lines) + 1
-		default:
+		want := len(calls) - start
+		overflowed := r.status != 0 && len(lines) < want && jsTrim(r.stderr) == bendOverflow
+		if !overflowed && (r.status != 0 || len(lines) != want || jsTrim(r.stderr) != "") {
 			return fail("vectors program failed (exit status %d, %d of %d results):\n%s", r.status, len(lines), want, r.combined())
+		}
+		for _, l := range lines {
+			results[start] = outcome{line: l}
+			start++
+		}
+		if overflowed {
+			results[start] = outcome{overflow: true}
+			start++
 		}
 	}
 	return nil
