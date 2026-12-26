@@ -26,6 +26,7 @@ type wdPosting struct {
 	copy  string // "-1" for a second posting of the same requisition
 	slug  string // the title the path was made from, when it has changed since
 	place string // the location in the path; Toronto when empty
+	kind  string // the job type the board files it under; Regular when empty
 }
 
 func (p wdPosting) path() string {
@@ -60,6 +61,9 @@ type wdBoard struct {
 	// noList answers the named searches with status 200 and a body that has
 	// no jobPostings list.
 	noList func(search string) bool
+	// facets, when set, is the facets of the first page of an answer, as
+	// JSON. wdJobTypes makes the one live boards were seen to send.
+	facets func(search string, found []wdPosting) string
 	// refuse answers the n-th request (from 1) with this status when not 0.
 	refuse func(n int, search string) int
 }
@@ -152,7 +156,34 @@ func (b *wdBoard) RoundTrip(req *http.Request) (*http.Response, error) {
 		p := found[i]
 		page = append(page, fmt.Sprintf(`{"title":%q,"externalPath":%q,"locationsText":"Toronto","bulletFields":[%q]}`, p.title, p.path(), p.req))
 	}
-	return respond(200, fmt.Sprintf(`{"total":%d,"jobPostings":[%s]}`, total, strings.Join(page, ",")))
+	facets := ""
+	if b.facets != nil && offset == 0 {
+		facets = `,"facets":` + b.facets(text, found)
+	}
+	return respond(200, fmt.Sprintf(`{"total":%d,"jobPostings":[%s]%s}`, total, strings.Join(page, ","), facets))
+}
+
+// wdJobTypes is the facets of a live first page: the job types of the whole
+// result with their counts, among other facets and after a group.
+func wdJobTypes(_ string, found []wdPosting) string {
+	counts, order := map[string]int{}, []string{}
+	for _, p := range found {
+		kind := p.kind
+		if kind == "" {
+			kind = "Regular"
+		}
+		if counts[kind] == 0 {
+			order = append(order, kind)
+		}
+		counts[kind]++
+	}
+	var values []string
+	for _, kind := range order {
+		values = append(values, fmt.Sprintf(`{"descriptor":%q,"id":"x","count":%d}`, kind, counts[kind]))
+	}
+	return `[{"facetParameter":"timeType","descriptor":"Full/Part-time","values":[{"descriptor":"Full time","id":"y","count":` + fmt.Sprint(len(found)) + `}]},` +
+		`{"facetParameter":"workerSubType","descriptor":"Job Type","values":[` + strings.Join(values, ",") + `]},` +
+		`{"facetParameter":"locationMainGroup","values":[{"facetParameter":"locations","descriptor":"Locations","values":[{"descriptor":"Toronto","id":"z","count":` + fmt.Sprint(len(found)) + `}]}]}]`
 }
 
 // lists counts the list requests, details the detail requests.
@@ -663,10 +694,11 @@ func wdShapes() map[string]*wdBoard {
 	// The two live answers to "co-op". A small board whose every posting
 	// mentions co-op, in board order, two co-op titles among them.
 	small := wdMentioning(23)
-	small[6] = wdPosting{title: "Data Science Co-op", req: "JR70001", body: "A co-op term."}
-	small[12] = wdPosting{title: "Software Engineer Co-op", req: "JR70002", body: "A co-op term."}
-	shapes["2 co-ops in 23 postings that all say co-op"] = &wdBoard{postings: small,
-		rank: func(_ string, found []wdPosting) []wdPosting { return found }}
+	small[6] = wdPosting{title: "Data Science Co-op", req: "JR70001", body: "A co-op term.", kind: "Coop (Fixed Term)"}
+	small[12] = wdPosting{title: "Software Engineer Co-op", req: "JR70002", body: "A co-op term.", kind: "Coop (Fixed Term)"}
+	inBoardOrder := func(_ string, found []wdPosting) []wdPosting { return found }
+	shapes["2 co-ops in 23 postings that all say co-op"] = &wdBoard{postings: small, rank: inBoardOrder, facets: wdJobTypes}
+	shapes["the same without job types"] = &wdBoard{postings: slices.Clone(small), rank: inBoardOrder}
 	// And a board where 162 of 400 postings mention co-op, three of them
 	// intern titles, none a co-op title.
 	large := wdOrdinary(400)
@@ -675,8 +707,10 @@ func wdShapes() map[string]*wdBoard {
 	}
 	for i := range 3 {
 		large[100+2*i].title = fmt.Sprintf("Software Engineering Intern %d", i)
+		large[100+2*i].kind = "Intern (Fixed Term)"
 	}
-	shapes["3 internships, 162 of 400 postings say co-op"] = &wdBoard{postings: large}
+	shapes["3 internships, 162 of 400 postings say co-op"] = &wdBoard{postings: large, rank: wdInternsFirst, facets: wdJobTypes}
+	shapes["the same without job types, 162"] = &wdBoard{postings: slices.Clone(large), rank: wdInternsFirst}
 	shapes["35 internships in 1500 postings"].repeatsTotal = true
 	shapes["2 internships in 25 postings"].repeatsTotal = true
 	return shapes
@@ -692,10 +726,13 @@ func TestWorkdayRequestsPerBoard(t *testing.T) {
 		"3 internships in 400 postings":   {5, 3},
 		"2 internships in 25 postings":    {4, 2},
 		"35 internships in 1500 postings": {6, 35},
-		// One page of "intern", two of "co-op", one each of the others.
-		"2 co-ops in 23 postings that all say co-op": {5, 2},
-		// Two pages of "intern", nine of "co-op", one each of the others.
-		"3 internships, 162 of 400 postings say co-op": {13, 3},
+		// The job types of the first page end each search there.
+		"2 co-ops in 23 postings that all say co-op":   {4, 2},
+		"3 internships, 162 of 400 postings say co-op": {4, 3},
+		// Without them: one page of "intern" and two of "co-op"; two pages
+		// of "intern" and three of "co-op".
+		"the same without job types":      {5, 2},
+		"the same without job types, 162": {7, 3},
 	} {
 		board := wdShapes()[name]
 		ctx, _ := wdCtx(board)
@@ -722,6 +759,20 @@ func wdMentioning(n int) []wdPosting {
 	return out
 }
 
+// wdInternsFirst orders results as the live board with three interns did
+// for both "intern" and "co-op": the intern titles, then the rest.
+func wdInternsFirst(_ string, found []wdPosting) []wdPosting {
+	var first, rest []wdPosting
+	for _, p := range found {
+		if strings.Contains(p.title, "Intern ") {
+			first = append(first, p)
+		} else {
+			rest = append(rest, p)
+		}
+	}
+	return append(first, rest...)
+}
+
 func pagesOf(b *wdBoard, search string) (n int) {
 	for _, r := range b.requests {
 		if strings.HasPrefix(r, search+" ") {
@@ -734,9 +785,9 @@ func pagesOf(b *wdBoard, search string) (n int) {
 // Live answers to "co-op" (December 2026) do not put co-op titles first.
 // One board returned its 23 postings in what looks like date order, the two
 // co-op titles 7th and 13th. So a page of "co-op" results without a co-op
-// title says nothing about the pages after it, and the search is read to
-// its end.
-func TestWorkdayCoopSearchIsReadToItsEnd(t *testing.T) {
+// title says nothing about the pages after it. On a board that sends no
+// facets the search is read on, three pages at most.
+func TestWorkdayCoopSearchReadsPastPagesWithoutATitle(t *testing.T) {
 	coop := func(i int) wdPosting {
 		return wdPosting{title: fmt.Sprintf("Software Engineering Co-Op %d", i), req: fmt.Sprintf("JR9%04d", i), body: "A co-op term."}
 	}
@@ -767,53 +818,176 @@ func TestWorkdayCoopSearchIsReadToItsEnd(t *testing.T) {
 	// The other live answer: 162 results, the board's three intern titles
 	// first (their descriptions say co-op), then ordinary jobs. An intern
 	// title there is no sign of where a co-op title would be.
-	t.Run("intern titles first, a co-op title far behind", func(t *testing.T) {
+	t.Run("intern titles first, a co-op title behind them", func(t *testing.T) {
 		postings := wdMentioning(162)
 		for i := range 3 {
-			postings[40+i] = wdPosting{title: fmt.Sprintf("Software Engineering Intern %d", i), req: fmt.Sprintf("JR8%04d", i), body: "Intern and co-op program."}
+			postings[100+i] = wdPosting{title: fmt.Sprintf("Software Engineering Intern %d", i), req: fmt.Sprintf("JR8%04d", i), body: "Intern and co-op program."}
 		}
-		postings[130] = coop(1)
-		board := &wdBoard{postings: postings, rank: func(_ string, found []wdPosting) []wdPosting {
-			var first, rest []wdPosting
-			for _, p := range found {
-				if strings.Contains(p.title, "Intern ") {
-					first = append(first, p)
-				} else {
-					rest = append(rest, p)
-				}
-			}
-			return append(first, rest...)
-		}}
+		postings[45] = coop(1)
+		board := &wdBoard{postings: postings, rank: wdInternsFirst}
 		ctx, _ := wdCtx(board)
 		jobs, err := Fetch(ctx, "workday", wdToken)
 		if err != nil || len(jobs) != 4 {
 			t.Fatalf("%q, %v; want the three interns and the co-op", titles(jobs), err)
 		}
-		// 162 results are nine pages. "intern" still stops at its first
-		// page without an intern title.
-		if co, in := pagesOf(board, "co-op"), pagesOf(board, "intern"); co != 9 || in != 2 {
-			t.Fatalf("%d pages of co-op and %d of intern, want 9 and 2: %v", co, in, board.requests)
+		if co, in := pagesOf(board, "co-op"), pagesOf(board, "intern"); co != workdayMaxUnrankedPages || in != 2 {
+			t.Fatalf("%d pages of co-op and %d of intern, want %d and 2: %v", co, in, workdayMaxUnrankedPages, board.requests)
 		}
 	})
 
 	t.Run("no more than the cap, and the log says so", func(t *testing.T) {
 		postings := wdMentioning(400)
-		postings[150], postings[300] = coop(1), coop(2)
+		postings[30], postings[150] = coop(1), coop(2)
 		board := &wdBoard{postings: postings, rank: inBoardOrder}
 		ctx, g := wdCtx(board)
 		var logged []string
 		g.logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
 		jobs, err := Fetch(ctx, "workday", wdToken)
 		if err != nil || len(jobs) != 1 {
-			t.Fatalf("%q, %v; want the co-op within the first %d results only", titles(jobs), err, 200)
+			t.Fatalf("%q, %v; want the co-op within the first 60 results only", titles(jobs), err)
 		}
-		if n := pagesOf(board, "co-op"); n != 10 {
-			t.Fatalf("%d pages of co-op, want %d", n, 10)
+		if n := pagesOf(board, "co-op"); n != 3 {
+			t.Fatalf("%d pages of co-op, want 3", n)
 		}
-		if len(logged) != 1 || !strings.Contains(logged[0], `"co-op"`) || !strings.Contains(logged[0], "400") {
-			t.Fatalf("log %q, want one line naming the search and its total", logged)
+		if len(logged) != 1 || !strings.Contains(logged[0], `"co-op" stopped after 60 of 400`) {
+			t.Fatalf("log %q, want one line naming the search, what was read and its total", logged)
 		}
 	})
+}
+
+// The first page of a live answer counts the whole result by job type. A
+// search that has returned as many internship titles as the board counts
+// internships among its results has them all, and ends.
+func TestWorkdayJobTypeCountEndsASearch(t *testing.T) {
+	inBoardOrder := func(_ string, found []wdPosting) []wdPosting { return found }
+	coop := func(i int, kind string) wdPosting {
+		return wdPosting{title: fmt.Sprintf("Software Engineering Co-Op %d", i), req: fmt.Sprintf("JR9%04d", i), body: "A co-op term.", kind: kind}
+	}
+	fetch := func(t *testing.T, board *wdBoard, want int) {
+		t.Helper()
+		ctx, _ := wdCtx(board)
+		jobs, err := Fetch(ctx, "workday", wdToken)
+		if err != nil || len(jobs) != want {
+			t.Fatalf("%q, %v; want %d", titles(jobs), err, want)
+		}
+	}
+
+	// 23 results, "Coop (Fixed Term)": 2, the two co-op titles 7th and 13th.
+	t.Run("a small board whose postings all say co-op", func(t *testing.T) {
+		postings := wdMentioning(23)
+		postings[6], postings[12] = coop(1, "Coop (Fixed Term)"), coop(2, "Coop (Fixed Term)")
+		board := &wdBoard{postings: postings, rank: inBoardOrder, facets: wdJobTypes}
+		fetch(t, board, 2)
+		if n := pagesOf(board, "co-op"); n != 1 {
+			t.Fatalf("%d pages of co-op, want 1: %v", n, board.requests)
+		}
+	})
+
+	// 78 results of "intern" and 162 of "co-op", "Intern (Fixed Term)": 3
+	// in both, the three intern titles first.
+	t.Run("a large board with three interns", func(t *testing.T) {
+		postings := wdMentioning(162)
+		for i := range 3 {
+			postings[100+i] = wdPosting{title: fmt.Sprintf("Software Engineering Intern %d", i), req: fmt.Sprintf("JR8%04d", i),
+				body: "Intern and co-op program.", kind: "Intern (Fixed Term)"}
+		}
+		board := &wdBoard{postings: postings, rank: wdInternsFirst, facets: wdJobTypes}
+		fetch(t, board, 3)
+		if co, in := pagesOf(board, "co-op"), pagesOf(board, "intern"); co != 1 || in != 1 {
+			t.Fatalf("%d pages of co-op and %d of intern, want 1 and 1: %v", co, in, board.requests)
+		}
+	})
+
+	// The board files no posting under an internship kind: its count is 0
+	// and says nothing.
+	t.Run("a count of 0 does not end the search", func(t *testing.T) {
+		postings := wdMentioning(70)
+		postings[25] = coop(1, "")
+		board := &wdBoard{postings: postings, rank: inBoardOrder, facets: wdJobTypes}
+		fetch(t, board, 1)
+		if n := pagesOf(board, "co-op"); n != 3 {
+			t.Fatalf("%d pages of co-op, want 3: %v", n, board.requests)
+		}
+	})
+
+	// The board counts three co-ops and two have a co-op title (the third
+	// is a "Student Program"): the count is never reached.
+	t.Run("a count larger than the titles found", func(t *testing.T) {
+		postings := wdMentioning(70)
+		postings[6], postings[25] = coop(1, "Coop (Fixed Term)"), coop(2, "Coop (Fixed Term)")
+		postings[30] = wdPosting{title: "Student Program", req: "JR70003", body: "A co-op term.", kind: "Coop (Fixed Term)"}
+		board := &wdBoard{postings: postings, rank: inBoardOrder, facets: wdJobTypes}
+		fetch(t, board, 2)
+		if n := pagesOf(board, "co-op"); n != 3 {
+			t.Fatalf("%d pages of co-op, want 3: %v", n, board.requests)
+		}
+	})
+
+	// The count is reached on the second page, not the first.
+	t.Run("the count is reached on a later page", func(t *testing.T) {
+		postings := wdMentioning(70)
+		postings[6], postings[25] = coop(1, "Coop (Fixed Term)"), coop(2, "Coop (Fixed Term)")
+		board := &wdBoard{postings: postings, rank: inBoardOrder, facets: wdJobTypes}
+		fetch(t, board, 2)
+		if n := pagesOf(board, "co-op"); n != 2 {
+			t.Fatalf("%d pages of co-op, want 2: %v", n, board.requests)
+		}
+	})
+
+	// Facets out of the shape seen are not believed: each of these would
+	// end the search after its first page if read loosely, and the second
+	// co-op is on the second page.
+	for name, facets := range map[string]string{
+		"not a list":            `{"facetParameter":"workerSubType","values":[{"descriptor":"Coop","count":1}]}`,
+		"null":                  `null`,
+		"values not a list":     `[{"facetParameter":"workerSubType","values":{"descriptor":"Coop","count":1}}]`,
+		"count as text":         `[{"facetParameter":"workerSubType","values":[{"descriptor":"Coop","count":"1"}]}]`,
+		"count missing":         `[{"facetParameter":"workerSubType","values":[{"descriptor":"Coop"},{"descriptor":"Intern","count":1}]}]`,
+		"negative count":        `[{"facetParameter":"workerSubType","values":[{"descriptor":"Coop","count":-1},{"descriptor":"Intern","count":2}]}]`,
+		"fractional count":      `[{"facetParameter":"workerSubType","values":[{"descriptor":"Coop","count":0.5}]}]`,
+		"name not text":         `[{"facetParameter":"workerSubType","values":[{"descriptor":7,"count":1},{"descriptor":"Coop","count":1}]}]`,
+		"a value not an object": `[{"facetParameter":"workerSubType","values":["Coop",{"descriptor":"Coop","count":1}]}]`,
+		"another facet":         `[{"facetParameter":"jobFamilyGroup","values":[{"descriptor":"Coop","count":1}]}]`,
+		"nested too deep":       `[{"values":[{"values":[{"values":[{"values":[{"facetParameter":"workerSubType","values":[{"descriptor":"Coop","count":1}]}]}]}]}]}]`,
+	} {
+		t.Run("malformed: "+name, func(t *testing.T) {
+			postings := wdMentioning(70)
+			postings[6], postings[25] = coop(1, ""), coop(2, "")
+			board := &wdBoard{postings: postings, rank: inBoardOrder, facets: func(string, []wdPosting) string { return facets }}
+			fetch(t, board, 2)
+		})
+	}
+}
+
+func TestWorkdayInternshipCount(t *testing.T) {
+	for _, tc := range []struct {
+		name, answer string
+		n            int
+		ok           bool
+	}{
+		{"a co-op board", `{"facets":[{"facetParameter":"workerSubType","descriptor":"Job Type","values":[
+			{"descriptor":"Contractor","id":"a","count":9},{"descriptor":"Coop (Fixed Term)","id":"b","count":2},
+			{"descriptor":"Regular","id":"c","count":11},{"descriptor":"Temporary","id":"d","count":1}]}]}`, 2, true},
+		{"an intern board", `{"facets":[{"facetParameter":"Location_Country","values":[{"descriptor":"Canada","count":22}]},
+			{"facetParameter":"workerSubType","descriptor":"Job Type","values":[{"descriptor":"Regular","count":74},
+			{"descriptor":"Intern (Fixed Term)","count":3},{"descriptor":"Contractor","count":1}]}]}`, 3, true},
+		{"several kinds", `{"facets":[{"facetParameter":"workerSubType","values":[{"descriptor":"Intern","count":3},
+			{"descriptor":"Co-op","count":2},{"descriptor":"Apprentice","count":1},{"descriptor":"Internal Only","count":40}]}]}`, 6, true},
+		{"inside a group", `{"facets":[{"facetParameter":"group","values":[{"facetParameter":"workerSubType","values":[{"descriptor":"Intern","count":4}]}]}]}`, 4, true},
+		{"no internship kind", `{"facets":[{"facetParameter":"workerSubType","values":[{"descriptor":"Regular","count":74}]}]}`, 0, true},
+		{"no values", `{"facets":[{"facetParameter":"workerSubType","values":[]}]}`, 0, true},
+		{"no facets", `{"total":0,"jobPostings":[]}`, 0, false},
+		{"empty facets", `{"facets":[]}`, 0, false},
+		{"a huge count", `{"facets":[{"facetParameter":"workerSubType","values":[{"descriptor":"Intern","count":1e30}]}]}`, 0, false},
+	} {
+		answer, err := jsjson.Parse(tc.answer)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if n, ok := workdayInternshipCount(answer); n != tc.n || ok != tc.ok {
+			t.Errorf("%s: %d, %v; want %d, %v", tc.name, n, ok, tc.n, tc.ok)
+		}
+	}
 }
 
 // A page of "intern" results is judged by intern titles only: a co-op title

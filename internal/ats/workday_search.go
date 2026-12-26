@@ -33,8 +33,21 @@ import (
 //   - Only the first page of an answer is sure to carry the total; the
 //     second page of one board said 0 and still held 20 postings.
 //
-// So "intern" is read until a full page has no intern title, and the other
-// searches are read to their end, up to workdayMaxUnrankedPages.
+//   - The first page of an answer carries facets: counts over the whole
+//     result. One of them, workerSubType, had "Coop (Fixed Term)": 2 on the
+//     first board, whose 23 results held exactly two co-op titles, and
+//     "Intern (Fixed Term)": 3 on the other for both "intern" (78 results)
+//     and "co-op" (162), which held exactly its three intern titles. Two
+//     boards; other tenants may name their job types otherwise or not at
+//     all.
+//
+// So a search ends as soon as it has returned as many internship titles as
+// that facet counts internships in its results. Where the facet does not
+// say, "intern" is read until a full page has no intern title, and the
+// other searches for workdayMaxUnrankedPages pages. A co-op or apprentice
+// title behind those pages, on a board without the facet, is not found.
+// The facet only ever ends a search: it never says a posting is gone or a
+// board empty.
 //
 // So the results are not the board, and a posting missing from them is not
 // known to be closed. Every stored posting the searches did not return is
@@ -55,9 +68,11 @@ const (
 	workdayMaxSearchPages = 25
 	// workdayMaxUnrankedPages is the most pages read of a search whose
 	// results are in no known order, so that no page says what the next
-	// holds. The longest such answer seen was 162 results, nine pages.
-	// Titles past it are not found; the log says when that happens.
-	workdayMaxUnrankedPages = 10
+	// holds. It is small on purpose: boards were seen to refuse after about
+	// 13 requests, a refused read refreshes none of the board's listings,
+	// and few listings have a co-op title. Titles past it are not found;
+	// the log says when a search was cut.
+	workdayMaxUnrankedPages = 3
 )
 
 // workdayRankedSearch is the one search seen to put its titles first, and
@@ -80,8 +95,9 @@ func wholeWorkdayBoard(ctx context.Context) bool {
 
 // workdayPages reads the results of one search ("" lists the board) page by
 // page, and returns them with the total the board gave. more, when set, is
-// asked after every full page whether to read on.
-func workdayPages(ctx context.Context, board WorkdayBoard, search string, more func(page []any) bool) ([]any, int, error) {
+// asked after every full page, with the answer it came in, whether to read
+// on.
+func workdayPages(ctx context.Context, board WorkdayBoard, search string, more func(answer any, page []any) bool) ([]any, int, error) {
 	listURL := WorkdayJobsURL(board)
 	var postings []any
 	total := -1
@@ -101,11 +117,59 @@ func workdayPages(ctx context.Context, board WorkdayBoard, search string, more f
 		if len(batch) < workdayPageSize {
 			break
 		}
-		if more != nil && !more(batch) {
+		if more != nil && !more(page, batch) {
 			break
 		}
 	}
 	return postings, max(total, 0), nil
+}
+
+// workdayInternshipCount is how many of a search's results the board itself
+// files under an internship kind of job: the sum of the workerSubType facet
+// counts whose name is an internship word ("Intern (Fixed Term)", "Coop
+// (Fixed Term)"). ok is false when the answer has no such facet or the
+// facet is not in the shape seen, and then the count means nothing.
+func workdayInternshipCount(answer any) (n int, ok bool) {
+	facet := workdayFacet(get(answer, "facets"), "workerSubType", 0)
+	if facet == nil {
+		return 0, false
+	}
+	values, isList := get(facet, "values").([]any)
+	if !isList {
+		return 0, false
+	}
+	for _, v := range values {
+		name, named := get(v, "descriptor").(string)
+		count, counted := get(v, "count").(float64)
+		// One value out of shape and the whole facet is not trusted: the
+		// malformed one could be the internships.
+		if !named || !counted || count < 0 || count > 1e6 || count != float64(int(count)) {
+			return 0, false
+		}
+		if classify.HasInternshipWord(name) {
+			n += int(count)
+		}
+	}
+	return n, true
+}
+
+// workdayFacet finds the facet with this parameter. Facets nest: a group
+// holds its facets as its values.
+func workdayFacet(facets any, parameter string, depth int) any {
+	list, _ := facets.([]any)
+	for _, f := range list {
+		if name, _ := get(f, "facetParameter").(string); name == parameter {
+			return f
+		}
+	}
+	if depth < 2 {
+		for _, f := range list {
+			if found := workdayFacet(get(f, "values"), parameter, depth+1); found != nil {
+				return found
+			}
+		}
+	}
+	return nil
 }
 
 func workdayTitle(posting any) string { return textOr(get(posting, "title"), "Untitled") }
@@ -136,8 +200,27 @@ func workdayInternships(ctx context.Context, board WorkdayBoard) ([]any, error) 
 	}
 	for _, term := range workdaySearchTerms {
 		pages, capped := 0, false
-		results, total, err := workdayPages(ctx, board, term, func(page []any) bool {
+		titled, counted := 0, -1
+		results, total, err := workdayPages(ctx, board, term, func(answer any, page []any) bool {
 			pages++
+			// Only the first page of an answer carries the facets.
+			if pages == 1 {
+				if n, ok := workdayInternshipCount(answer); ok {
+					counted = n
+				}
+			}
+			for _, p := range page {
+				if classify.HasInternshipWord(workdayTitle(p)) {
+					titled++
+				}
+			}
+			// The board counts this many internships among the results and
+			// that many titles are in: the rest are ordinary jobs. A count
+			// of 0 is no reason to stop: the board may not file its
+			// internships under a job type at all.
+			if counted > 0 && titled >= counted {
+				return false
+			}
 			if term != workdayRankedSearch {
 				capped = pages >= workdayMaxUnrankedPages
 				return !capped

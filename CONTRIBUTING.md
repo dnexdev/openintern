@@ -129,10 +129,14 @@ Workday. The run log has a `[workday]` line for every refusal and wait.
 
 A Workday board is read through its own search, one request per kind of
 title (`intern`, `co-op`, `coop`, `apprentice`), because a board holds
-hundreds of postings and few are internships. `intern` returns its titles
-first and is read until a page has none. The others return theirs in no
-such order and are read to the end, ten pages at most; the run log says
-when a search was cut there. A title that only says "year at <company>" has
+hundreds of postings and few are internships. The first page of an answer counts the whole
+result by job type (`workerSubType`: "Intern (Fixed Term)", "Coop (Fixed
+Term)"), and a search ends once it has returned that many internship
+titles. That count was seen on two tenants only. Where a board does not
+give it, `intern`, which returns its titles first, is read until a page has
+none, and the other searches for three pages, since theirs come in no such
+order: a co-op or apprentice title past the 60th result is not found, and
+the run log says when a search was cut. A title that only says "year at <company>" has
 no word to search for and is not found. Since the results
 are not the whole board, a stored job missing from them is retired only
 after the board was asked for that posting by its requisition number and did

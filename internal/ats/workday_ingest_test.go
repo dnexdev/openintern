@@ -1,6 +1,7 @@
 package ats
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -26,6 +27,8 @@ type wdWorld struct {
 	reg   *registry.Registry
 	day   time.Time
 	ids   int
+	// fetch reads a board; the adapters' Fetch when nil.
+	fetch ingest.Fetcher
 }
 
 var (
@@ -38,11 +41,15 @@ var (
 
 // newWdWorld stores the four internships of a 30-posting board by reading
 // the board whole.
-func newWdWorld(t *testing.T) *wdWorld {
+func newWdWorld(t *testing.T) *wdWorld { return newWdWorldWith(t, "", nil) }
+
+// newWdWorldWith is a world with more companies (registry YAML) and its own
+// way to read their boards.
+func newWdWorldWith(t *testing.T, companies string, fetch ingest.Fetcher) *wdWorld {
 	t.Helper()
 	reg, err := registry.Load(fstest.MapFS{
 		"companies/all.yaml": {Data: []byte("companies:\n  - name: Acme\n    slug: acme\n    ats: workday\n" +
-			"    board_token: " + wdToken + "\n    careers_url: https://acme.wd1.myworkdayjobs.com/Careers\n")},
+			"    board_token: " + wdToken + "\n    careers_url: https://acme.wd1.myworkdayjobs.com/Careers\n" + companies)},
 		"curated/tier-1.yaml": {Data: []byte("slugs:\n  - acme\n")},
 		"apply-hosts.tsv":     {Data: []byte("company\thost\tpath_prefix\tadded\tnote\n")},
 		"company-aliases.tsv": {Data: []byte("old_slug\tnew_slug\tdate\tnote\n")},
@@ -51,7 +58,7 @@ func newWdWorld(t *testing.T) *wdWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &wdWorld{t: t, st: state.New(), reg: reg, day: time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC),
+	w := &wdWorld{t: t, st: state.New(), reg: reg, fetch: fetch, day: time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC),
 		board: wdWith(30, map[int]wdPosting{3: wdInternA, 5: wdYearAt, 8: wdCoop, 9: wdInternD})}
 	w.run(true)
 	if got := w.active(); !slices.Equal(got, wdAllFour) {
@@ -68,7 +75,11 @@ func (w *wdWorld) run(whole bool) ingest.Summary {
 		ctx = withWholeWorkdayBoard(ctx)
 	}
 	w.board.requests = nil
-	sum, err := ingest.Run(ctx, w.st, ingest.Options{Fetch: Fetch, Registry: w.reg, Now: w.day,
+	fetch := w.fetch
+	if fetch == nil {
+		fetch = Fetch
+	}
+	sum, err := ingest.Run(ctx, w.st, ingest.Options{Fetch: fetch, Registry: w.reg, Now: w.day,
 		NewID: func() string { w.ids++; return fmt.Sprintf("%08x-0000-4000-8000-000000000000", w.ids) }})
 	if err != nil {
 		w.t.Fatal(err)
@@ -401,5 +412,47 @@ func TestWorkdayEditedPostingWithAnOldID(t *testing.T) {
 		if len(active) != 1 || !strings.Contains(active[0].ApplyURL, "/job/Remote/") || len(w.active()) != 4 {
 			t.Fatalf("run %d: %d active records of the posting, active %q; want one, with the new link", run, len(active), w.active())
 		}
+	}
+}
+
+// What a longer read risks. A board that refuses at the same point of every
+// run (here the second page of "co-op") fails every run. A failed run
+// retires nothing, and it refreshes nothing: after 14 days the last-seen
+// sweep ends the board's listings, live as they are. When the board answers
+// again the ones a search can find come back; the one no search word finds
+// does not, because it is no longer among the stored active postings that
+// are asked for by number. This is why the searches whose results are in no
+// known order are cut after a few pages.
+func TestWorkdayBoardRefusedAtTheSamePageEveryRun(t *testing.T) {
+	w := newWdWorldWith(t, "  - name: Other\n    slug: other\n    ats: greenhouse\n    board_token: other\n    careers_url: https://boards.greenhouse.io/other\n",
+		func(ctx context.Context, ats, token string) ([]model.NormalizedJob, error) {
+			if ats != "workday" {
+				return nil, nil // a company whose runs succeed, so the pipeline is not taken for down
+			}
+			return Fetch(ctx, ats, token)
+		})
+	w.grow(60)
+	for i := range w.board.postings {
+		w.board.postings[i].body += " co-op program"
+	}
+	w.board.refuse = func(int, string) int {
+		if w.board.requests[len(w.board.requests)-1] == "co-op 20" {
+			return 429
+		}
+		return 0
+	}
+	for day := 1; day <= 14; day++ {
+		sum := w.run(false)
+		if len(sum.Failures) != 1 || sum.JobsDeactivated != 0 || sum.LastSeenDeactivated != 0 || !slices.Equal(w.active(), wdAllFour) {
+			t.Fatalf("day %d: failures %v, retired %d, swept %d, active %q; want a failed run and the four listings", day, sum.Failures, sum.JobsDeactivated, sum.LastSeenDeactivated, w.active())
+		}
+	}
+	if sum := w.run(false); sum.LastSeenDeactivated != 4 || len(w.active()) != 0 {
+		t.Fatalf("day 15: swept %d, active %q; want the sweep to end all four", sum.LastSeenDeactivated, w.active())
+	}
+	w.board.refuse = nil
+	sum := w.run(false)
+	if got := w.active(); len(sum.Failures) != 0 || len(got) != 3 || slices.Contains(got, wdYearAt.title) {
+		t.Fatalf("answered run: failures %v, active %q; want the three a search finds", sum.Failures, got)
 	}
 }
