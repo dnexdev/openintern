@@ -15,9 +15,15 @@ import (
 // as gone only those the board no longer lists. Ingest retires a job that
 // is missing from a searched board only when it is marked gone.
 //
+// The same links, and the external ids, also tell an adapter which postings
+// a stored job stands on (Stored). An adapter that leaves out a posting's
+// detail request because of its title does so only for the others, so a
+// stored job is judged on what it was judged on before.
+//
 // A nil *KnownPostings is valid: it knows nothing and records nothing.
 type KnownPostings struct {
-	urls []string
+	urls   []string
+	stored map[string]bool // "id <external id>" and "url <apply link>"
 
 	mu       sync.Mutex
 	searched bool
@@ -25,9 +31,40 @@ type KnownPostings struct {
 	moved    map[string]string
 }
 
-// NewKnownPostings holds the apply links of a company's active jobs.
-func NewKnownPostings(applyURLs []string) *KnownPostings {
-	return &KnownPostings{urls: append([]string(nil), applyURLs...), gone: map[string]bool{}, moved: map[string]string{}}
+// NewKnownPostings holds the apply links of a company's active jobs and,
+// when given, their external ids.
+func NewKnownPostings(applyURLs []string, externalIDs ...string) *KnownPostings {
+	k := &KnownPostings{urls: append([]string(nil), applyURLs...), stored: map[string]bool{}, gone: map[string]bool{}, moved: map[string]string{}}
+	for _, u := range applyURLs {
+		k.stored["url "+u] = true
+	}
+	for _, id := range externalIDs {
+		k.stored["id "+id] = true
+	}
+	return k
+}
+
+// Stored reports whether an active stored job is this posting: one has
+// this external id or this apply link, or the board now lists one under
+// this link (MarkListedAt). An empty id or link matches nothing.
+func (k *KnownPostings) Stored(externalID, applyURL string) bool {
+	if k == nil {
+		return false
+	}
+	if (externalID != "" && k.stored["id "+externalID]) || (applyURL != "" && k.stored["url "+applyURL]) {
+		return true
+	}
+	if applyURL == "" {
+		return false
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for _, now := range k.moved {
+		if now == applyURL {
+			return true
+		}
+	}
+	return false
 }
 
 // ApplyURLs are the links ingest handed over.

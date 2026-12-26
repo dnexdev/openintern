@@ -176,8 +176,12 @@ func SightJob(onBoard *model.NormalizedJob, matched bool) proven.JobSighting {
 	if matched {
 		return proven.JobSightingMatched
 	}
-	// A title the classifier rejects needs no description to be judged, and
-	// adapters may skip loading one for it (Workday does).
+	// A title that fails the gate needs no description to be judged, and
+	// adapters skip loading one for it. A title that passes the gate and is
+	// rejected for naming no role (classify.TitleRejected) is not judged
+	// here without a description: the adapters still ask for the details
+	// of a stored job's posting, so for such a title an empty description
+	// means the request failed, and the job stays as unverified.
 	if jsTrim(onBoard.Description) != "" || !classify.PassesInternshipTitleGate(onBoard.Title) {
 		return proven.JobSightingRejected
 	}
@@ -211,8 +215,9 @@ func PlanCompanyRun(in PlanInput) CompanyRunPlan {
 			filtered = append(filtered, j)
 		}
 		// Only a description the classifier could use counts as missing:
-		// adapters skip loading descriptions for titles it rejects outright.
-		if jsTrim(j.Description) == "" && classify.PassesInternshipTitleGate(j.Title) {
+		// adapters skip loading descriptions for titles it rejects whatever
+		// the description says.
+		if jsTrim(j.Description) == "" && !classify.TitleRejected(j.Title) {
 			descriptionMissing++
 		}
 	}

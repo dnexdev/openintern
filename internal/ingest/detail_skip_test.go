@@ -15,6 +15,7 @@ import (
 	"github.com/dnexdev/openintern/internal/ats"
 	"github.com/dnexdev/openintern/internal/classify"
 	"github.com/dnexdev/openintern/internal/fetch"
+	"github.com/dnexdev/openintern/internal/model"
 	"github.com/dnexdev/openintern/internal/registry"
 )
 
@@ -29,7 +30,7 @@ type skipBoard struct {
 }
 
 func (b *skipBoard) RoundTrip(req *http.Request) (*http.Response, error) {
-	titles := map[string]string{"u0": "Senior Software Engineer", "u1": "Summer Intern", "u2": "Backend Software Engineering Intern"}
+	titles := map[string]string{"u0": "Senior Software Engineer", "u1": "Engineering Intern", "u2": "Backend Software Engineering Intern"}
 	path := req.URL.Path
 	status, body := 200, ""
 	switch {
@@ -98,5 +99,58 @@ func TestSkippedDetailsAndRetirement(t *testing.T) {
 				t.Errorf("run note %q, want only the failed detail counted as a missing description", plan.Run.Error)
 			}
 		})
+	}
+}
+
+// A posting whose title the classifier rejects whatever the description
+// says is not a missing description: the adapters do not ask for one. Only
+// a description that could decide something counts.
+func TestDescriptionMissingCountsOnlyUsableDescriptions(t *testing.T) {
+	raw := []model.NormalizedJob{
+		{ExternalID: "a", Title: "Planner Intern"},                              // rejected for naming no role
+		{ExternalID: "b", Title: "Senior Software Engineer"},                    // fails the gate
+		{ExternalID: "c", Title: "Engineering Intern"},                          // its description decides
+		{ExternalID: "d", Title: "Software Engineering Intern"},                 // kept on its title; excerpt lost
+		{ExternalID: "e", Title: "Technology Intern", Description: "Marketing"}, // has one
+	}
+	plan := PlanCompanyRun(PlanInput{
+		Company: PlanCompany{ID: "c1", Slug: "acme", ATS: "smartrecruiters"}, Raw: raw,
+		Now:           time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC),
+		CheckApplyURL: func(string, string) registry.ApplyCheck { return registry.ApplyCheck{OK: true} },
+	})
+	if !strings.HasSuffix(plan.Run.Error, "tech=1 upserted=1 description_missing=2") {
+		t.Errorf("run note %q, want the generic title and the kept one counted, not the rejected ones", plan.Run.Error)
+	}
+}
+
+// What the plan makes of a stored job whose posting now has a title
+// rejected for naming no role. The adapters ask for that posting's detail,
+// so the plan is handed one of three things, and must not retire on the
+// title alone:
+//
+//   - a description: rejected, retired;
+//   - no description (the request failed): unverified, kept;
+//   - nothing at all (gone from the board): retired.
+func TestStoredJobWithARejectedTitleNeedsItsDetail(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	var existing []ExistingJob
+	for _, id := range []string{"loaded", "failed", "gone"} {
+		existing = append(existing, ExistingJob{ID: "job-" + id, ExternalJobID: id, IsActive: true,
+			Fingerprint: classify.JobFingerprint("c1", "smartrecruiters", id), FirstSeenAt: now.AddDate(0, 0, -3)})
+	}
+	raw := []model.NormalizedJob{
+		{ExternalID: "loaded", Title: "Planner Intern", Description: "Plan software releases with the backend team."},
+		{ExternalID: "failed", Title: "Planner Intern"},
+		{ExternalID: "other", Title: "Software Engineering Intern"},
+	}
+	if !classify.TitleRejected("Planner Intern") || !classify.PassesInternshipTitleGate("Planner Intern") {
+		t.Fatal(`"Planner Intern" should pass the gate and be rejected for naming no role`)
+	}
+	plan := PlanCompanyRun(PlanInput{
+		Company: PlanCompany{ID: "c1", Slug: "acme", ATS: "smartrecruiters"}, Raw: raw, Existing: existing, Now: now,
+		CheckApplyURL: func(string, string) registry.ApplyCheck { return registry.ApplyCheck{OK: true} },
+	})
+	if !reflect.DeepEqual(plan.RetireIDs, []string{"job-loaded", "job-gone"}) {
+		t.Errorf("retired %v, want the job whose description loaded and the one gone, not the one whose detail failed", plan.RetireIDs)
 	}
 }

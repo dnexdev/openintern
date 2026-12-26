@@ -175,7 +175,7 @@ func fetchSmartRecruiters(ctx context.Context, token string) ([]model.Normalized
 	// only: one detail request each was most of this adapter's traffic, for
 	// descriptions nothing reads. Its id is the list uuid either way.
 	withDetails, err := MapConcurrent(ctx, all, 8, func(ctx context.Context, posting any) (any, error) {
-		if skipDetail(ctx, text(get(posting, "name"))) {
+		if skipDetail(ctx, text(get(posting, "name")), smartRecruitersID(posting), smartRecruitersApplyURL(token, posting)) {
 			return posting, ctx.Err()
 		}
 		detail, err := getJSON(ctx, "https://api.smartrecruiters.com/v1/companies/"+encodeURIComponent(token)+"/postings/"+encodeURIComponent(jsString(get(posting, "id"))), fetch.Options{})
@@ -205,16 +205,24 @@ func fetchSmartRecruiters(ctx context.Context, token string) ([]model.Normalized
 			texts = append(texts, coalesce(get(s, "text"), ""))
 		}
 		out = append(out, model.NormalizedJob{
-			ExternalID: text(coalesce(get(j, "uuid"), get(j, "id"))),
-			Title:      text(get(j, "name")),
-			Locations:  locations,
-			ApplyURL: text(coalesce(get(j, "applyUrl"), get(j, "postingUrl"),
-				"https://jobs.smartrecruiters.com/"+encodeURIComponent(token)+"/"+jsString(get(j, "id")))),
+			ExternalID:  smartRecruitersID(j),
+			Title:       text(get(j, "name")),
+			Locations:   locations,
+			ApplyURL:    smartRecruitersApplyURL(token, j),
 			PostedAt:    jsDate(get(j, "releasedDate")),
 			Description: filterJoin("\n\n", texts...),
 		})
 	}
 	return out, nil
+}
+
+func smartRecruitersID(posting any) string {
+	return text(coalesce(get(posting, "uuid"), get(posting, "id")))
+}
+
+func smartRecruitersApplyURL(token string, posting any) string {
+	return text(coalesce(get(posting, "applyUrl"), get(posting, "postingUrl"),
+		"https://jobs.smartrecruiters.com/"+encodeURIComponent(token)+"/"+jsString(get(posting, "id"))))
 }
 
 func fetchRecruitee(ctx context.Context, token string) ([]model.NormalizedJob, error) {
@@ -268,7 +276,7 @@ func fetchRippling(ctx context.Context, token string) ([]model.NormalizedJob, er
 	// As for SmartRecruiters: no detail request for a list title the
 	// classifier rejects.
 	withDesc, err := MapConcurrent(ctx, array(list), 8, func(ctx context.Context, j any) (any, error) {
-		if skipDetail(ctx, text(get(j, "name"))) {
+		if skipDetail(ctx, text(get(j, "name")), text(get(j, "uuid")), ripplingApplyURL(token, j)) {
 			return j, ctx.Err()
 		}
 		detail, err := getJSON(ctx, "https://api.rippling.com/platform/api/ats/v1/board/"+encodeURIComponent(token)+"/jobs/"+jsString(get(j, "uuid")), fetch.Options{})
@@ -303,16 +311,20 @@ func fetchRippling(ctx context.Context, token string) ([]model.NormalizedJob, er
 			description = filterJoin("\n\n", get(d, "company"), get(d, "role"))
 		}
 		out = append(out, model.NormalizedJob{
-			ExternalID: text(get(j, "uuid")),
-			Title:      text(get(j, "name")),
-			Locations:  locations,
-			ApplyURL: text(coalesce(get(j, "url"),
-				"https://ats.rippling.com/"+encodeURIComponent(token)+"/jobs/"+jsString(get(j, "uuid")))),
+			ExternalID:  text(get(j, "uuid")),
+			Title:       text(get(j, "name")),
+			Locations:   locations,
+			ApplyURL:    ripplingApplyURL(token, j),
 			PostedAt:    jsDate(get(j, "createdOn")),
 			Description: description,
 		})
 	}
 	return out, nil
+}
+
+func ripplingApplyURL(token string, posting any) string {
+	return text(coalesce(get(posting, "url"),
+		"https://ats.rippling.com/"+encodeURIComponent(token)+"/jobs/"+jsString(get(posting, "uuid"))))
 }
 
 type bambooDetail struct {
