@@ -171,7 +171,11 @@ company unless approved.
 | publish (0) | Release may proceed |
 | hold (1) | Problems and/or circuit-breaker Holds |
 
-Checks: MANIFEST integrity; no delisted ids; apply URL allowlist
+Checks: MANIFEST.json is not empty, lists every file in the dump directory
+and nothing else, and each file matches it; no job of the delist list is in
+any file, and `denylist.json` names exactly that list (the list is the one in
+`internal/registry/delisted.go` of the checkout the gate was built from, not
+the dump's own `denylist.json`); apply URL allowlist
 (enforce → Problem, warn → count); vs previous dump: |Δtotal|/prev > 10%,
 ATS ≥5 → 0, ATS drop >10 and >15% — unless `data/expected-delta.json`
 approves `total` / `ats:<name>` with a future `until` and reason.
