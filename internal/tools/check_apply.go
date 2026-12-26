@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -23,7 +24,8 @@ HEAD is not allowed or says 404/410. Prints dead links (404/410, or a
 redirect that drops the posting's id, e.g. to a careers index) and
 inconclusive ones (401/403, 429, 5xx, timeouts, redirects to a login page).
 -all also prints the links that work, with where their redirects ended.
-One request at a time, about two a second. Exit 1 when any link is dead.
+One request at a time per site, about two a second, on up to 8 sites at once.
+Exit 1 when any link is dead.
 `
 
 type dumpJobApply struct {
@@ -84,19 +86,20 @@ func checkApply(ctx context.Context, args []string, stdout, stderr io.Writer, pa
 	sort.Strings(urls)
 
 	counts := map[applycheck.Verdict]int{}
-	for i, url := range urls {
-		if i > 0 {
-			if err := sleep(ctx, pace); err != nil {
-				return 1, err
-			}
+	results := probeBySite(ctx, urls, pace)
+	for i, link := range urls {
+		var res applycheck.Result
+		select {
+		case res = <-results[i]:
+		case <-ctx.Done():
+			return 1, ctx.Err()
 		}
-		res := checkApplyProbe(ctx, url)
 		counts[res.Verdict]++
 		if res.Verdict == applycheck.Alive && !*all {
 			continue
 		}
-		s := byURL[url]
-		fmt.Fprintln(stdout, strings.Join([]string{string(res.Verdict), s.slug, s.id, s.title, url,
+		s := byURL[link]
+		fmt.Fprintln(stdout, strings.Join([]string{string(res.Verdict), s.slug, s.id, s.title, link,
 			"HTTP " + strconv.Itoa(res.Status), res.Reason, res.FinalURL}, "\t"))
 	}
 	fmt.Fprintf(stderr, "check-apply: %d URLs, %d dead, %d inconclusive, %d alive\n",
@@ -105,6 +108,60 @@ func checkApply(ctx context.Context, args []string, stdout, stderr io.Writer, pa
 		return 1, nil
 	}
 	return 0, nil
+}
+
+// checkApplySites is how many sites check-apply probes at once.
+const checkApplySites = 8
+
+// probeBySite probes every URL, one request at a time per site with pace
+// between a site's requests, and returns one channel per URL that gets its
+// result. The sites with the most links start first, since the longest one
+// decides how long the run takes. A cancelled ctx stops it early.
+func probeBySite(ctx context.Context, urls []string, pace time.Duration) []chan applycheck.Result {
+	results := make([]chan applycheck.Result, len(urls))
+	bySite := map[string][]int{}
+	var sites []string
+	for i, u := range urls {
+		results[i] = make(chan applycheck.Result, 1)
+		s := siteOf(u)
+		if bySite[s] == nil {
+			sites = append(sites, s)
+		}
+		bySite[s] = append(bySite[s], i)
+	}
+	sort.SliceStable(sites, func(a, b int) bool { return len(bySite[sites[a]]) > len(bySite[sites[b]]) })
+
+	probe := checkApplyProbe
+	queue := make(chan []int, len(sites))
+	for _, s := range sites {
+		queue <- bySite[s]
+	}
+	close(queue)
+	for range min(checkApplySites, len(sites)) {
+		go func() {
+			for links := range queue {
+				for n, i := range links {
+					if n > 0 && sleep(ctx, pace) != nil || ctx.Err() != nil {
+						return
+					}
+					results[i] <- probe(ctx, urls[i])
+				}
+			}
+		}()
+	}
+	return results
+}
+
+// siteOf is the last two labels of a URL's host, so boards that share an
+// operator (tenants of myworkdayjobs.com, the two greenhouse.io hosts) share
+// one queue.
+func siteOf(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	labels := strings.Split(strings.ToLower(u.Hostname()), ".")
+	return strings.Join(labels[max(0, len(labels)-2):], ".")
 }
 
 func sleep(ctx context.Context, d time.Duration) error {
