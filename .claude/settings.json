@@ -22,7 +22,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cd \"$CLAUDE_PROJECT_DIR\" && in=$(cat); printf '%s' \"$in\" | go run ./cmd/openintern proofs hook laws 2>/dev/null || { printf '%s' \"$in\" | grep -q 'LAWS\\.bend' && printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The LAWS.bend hook could not run (does cmd/openintern build?). LAWS.bend is the human-owned spec: approve only if you meant to change a law.\"}}'; }; exit 0",
+            "command": "in=$(cat); case $in in *LAWS.bend*|*'\\u'*) cd \"$CLAUDE_PROJECT_DIR\" && printf '%s' \"$in\" | go run ./cmd/openintern proofs hook laws 2>/dev/null || { printf '%s' \"$in\" | grep -q 'LAWS\\.bend' && printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"The LAWS.bend hook could not run (does cmd/openintern build?). LAWS.bend is the human-owned spec: approve only if you meant to change a law.\"}}'; };; esac; exit 0",
             "timeout": 30
           }
         ]
@@ -34,7 +34,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cd \"$CLAUDE_PROJECT_DIR\" && go run ./cmd/openintern proofs hook post",
+            "command": "in=$(cat); case $in in *.bend*|*proven*|*'\\u'*) cd \"$CLAUDE_PROJECT_DIR\" && printf '%s' \"$in\" | go run ./cmd/openintern proofs hook post;; esac",
             "timeout": 120,
             "statusMessage": "Checking Bend proofs..."
           }
@@ -46,7 +46,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cd \"$CLAUDE_PROJECT_DIR\" && go run ./cmd/openintern proofs hook stop",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && if s=$(git status --porcelain -- :/LAWS.bend :/PROOF.bend :/packages/proven :/internal/proven) && [ -z \"$s\" ]; then exit 0; fi; go run ./cmd/openintern proofs hook stop",
             "timeout": 180,
             "statusMessage": "Running Bend proof gate..."
           }

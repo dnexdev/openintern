@@ -96,6 +96,14 @@ not run it, and the translation and compiler are not covered by that proof.
 - After any `.bend` edit, the proofs are rechecked and failures are fed back to Claude.
 - Claude can't end a turn that touched proven code while `openintern proofs check` fails.
 
+Each hook first does a cheap check in the shell and starts Go only when the
+gate could have something to do: the input mentions `LAWS.bend` (or, after an
+edit, `.bend` or `proven`), or git reports a change in proven code. A `\u`
+escape in the JSON also starts Go, since it could spell one of those names.
+Nothing is cached, so there is no old binary to go stale.
+`internal/proofgate/settings_test.go` runs the committed commands and fails if
+one skips an input the gate acts on.
+
 ## Telemetry
 
 `bend` pings `bend-lang.com/check` once a day, and its embedded Bun runtime can
