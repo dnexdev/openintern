@@ -44,7 +44,7 @@ Workday example:
    - Prefer real public board tokens (CI validates changed YAML on PRs)
    - Always set `website_url` to the company's own site, not its job board: the logo is read from it (see [data/logos](data/logos/README.md))
    - Tech-focused employers only for now
-   - Set `active: false` if the board is a duplicate or broken
+   - Set `active: false` if the board is a duplicate or broken. The company's listings come off the site with the next daily run, and return when it is set back to `true`
 4. Open a PR. Maintainers merge → the daily ingest (12:00 UTC) picks it up.
 
 ## Curated tiers (job board highlights)
