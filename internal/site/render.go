@@ -2,8 +2,6 @@ package site
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"html/template"
 	"io/fs"
 	"log"
@@ -11,7 +9,6 @@ import (
 	"path"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode/utf16"
 )
 
@@ -56,35 +53,6 @@ type view struct {
 
 type templates struct {
 	pages map[string]*template.Template
-}
-
-var (
-	assetOnce   sync.Once
-	assetHashes map[string]string
-)
-
-// assetURL returns the public URL of an embedded asset with a content hash, so
-// the immutable cache headers on AssetPrefix stay correct across deploys.
-func assetURL(name string) string {
-	assetOnce.Do(func() {
-		assetHashes = map[string]string{}
-		_ = fs.WalkDir(Static(), ".", func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			data, err := fs.ReadFile(Static(), p)
-			if err != nil {
-				return err
-			}
-			sum := sha256.Sum256(data)
-			assetHashes[p] = hex.EncodeToString(sum[:5])
-			return nil
-		})
-	})
-	if h, ok := assetHashes[name]; ok {
-		return AssetPrefix + name + "?v=" + h
-	}
-	return AssetPrefix + name
 }
 
 var funcs = template.FuncMap{
