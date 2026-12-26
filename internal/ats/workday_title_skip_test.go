@@ -201,3 +201,35 @@ func TestWorkdayRenamedStoredInternshipIsJudgedOnItsDetail(t *testing.T) {
 		})
 	}
 }
+
+// The one stored job the skip is known to treat otherwise. Its posting has
+// no requisition number in its link, so when the employer renames it the
+// adapter cannot tell that the posting under the new link is the stored
+// one. With a title rejected for naming no role, that posting's detail is
+// not asked for, and the detail was what carried the stored id. The job is
+// then no longer retired in that run: it is left as a job the search did
+// not return, not seen again, and ended by the last-seen sweep. Later than
+// before, never earlier.
+func TestWorkdayRenamedPostingWithoutARequisitionNumberWaitsForTheSweep(t *testing.T) {
+	w := newWdWorld(t)
+	plain := wdPosting{title: "Backend Engineering Intern"}
+	w.board.postings = append([]wdPosting{plain}, w.board.postings...)
+	w.run(true)
+	if len(workdayRequisitions(plain.path())) != 0 || !slices.Contains(w.active(), plain.title) {
+		t.Fatalf("active %q, want the posting without a requisition number stored", w.active())
+	}
+	w.grow(470)
+	w.edit(plain, func(p *wdPosting) { p.title = "Planner Intern" })
+	for run := 1; run <= 3; run++ {
+		sum := w.run(false)
+		if sum.JobsDeactivated != 0 || len(sum.Failures) != 0 || !slices.Contains(w.active(), plain.title) {
+			t.Fatalf("run %d: retired %d, failures %v, active %q; want the job left as it is", run, sum.JobsDeactivated, sum.Failures, w.active())
+		}
+		if w.seenToday(plain.title) {
+			t.Fatalf("run %d: the renamed posting counts as seen, so the sweep would never end it", run)
+		}
+		if got := detailsOf(w.board); slices.ContainsFunc(got, func(path string) bool { return strings.Contains(path, "Planner") }) {
+			t.Fatalf("run %d: detail requests %v, want none for the renamed posting", run, got)
+		}
+	}
+}
