@@ -22,6 +22,9 @@ func parityHandler(t *testing.T, mutate func(*board.Options)) http.Handler {
 		DumpSource:   filepath.Join("testdata", "jobs.json"),
 		HealthSource: filepath.Join("testdata", "missing-health.json"),
 		Now:          func() time.Time { return parityNow },
+		// The golden files were recorded with none of these jobs delisted.
+		// Asking the live list would turn them red the day one is taken down.
+		IsDelisted: func(string) bool { return false },
 	}
 	if mutate != nil {
 		mutate(&options)
@@ -151,6 +154,28 @@ func TestAPIHeadersAndErrors(t *testing.T) {
 	notFound := request(t, handler, "/api/v1/jobs/not-a-job")
 	if notFound.Code != http.StatusNotFound || notFound.Body.String() != `{"error":"Not found"}` {
 		t.Fatalf("not found = %d %s", notFound.Code, notFound.Body.String())
+	}
+}
+
+// A copy of an answer that carries listings must not outlive a removal by
+// more than the minute the runbook counts for the CDN: one minute fresh, and
+// no window in which an expired copy may still be served.
+func TestListingAnswersAreCachedForOneMinute(t *testing.T) {
+	handler := parityHandler(t, nil)
+	for _, path := range []string{
+		"/api/v1/jobs",
+		"/api/v1/jobs?limit=1&sort=posted",
+		"/api/v1/jobs/ecddac83-43da-4433-9cc9-ac1ad4b80153",
+		"/api/v1/companies",
+		"/api/v1/companies?active=false",
+	} {
+		response := request(t, handler, path)
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s status = %d", path, response.Code)
+		}
+		if got := response.Header().Get("Cache-Control"); got != "public, s-maxage=60" {
+			t.Errorf("%s Cache-Control = %q, want one minute and no stale window", path, got)
+		}
 	}
 }
 

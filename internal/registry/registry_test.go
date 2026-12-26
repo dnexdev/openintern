@@ -300,8 +300,52 @@ func TestAliases(t *testing.T) {
 	if r.JobAliasByPrefix("AAAAAAAA") != c || r.JobAliasByPrefix("cccccccc") != "" {
 		t.Error("JobAliasByPrefix")
 	}
-	if !IsDelisted("CBB76A8D-0726-4A2A-B84D-8F359BE23A90") || IsDelisted(a) || len(DelistedJobs()) != 1 {
-		t.Error("IsDelisted")
+}
+
+// The delist list is tested on a list of its own, so adding or removing a
+// live entry cannot turn this red.
+func TestDelistedSet(t *testing.T) {
+	list := []Delisted{
+		{"aaaaaaaa-0000-4000-8000-000000000001", "closed"},
+		{" BBBBBBBB-0000-4000-8000-000000000002\n", "pasted in capitals with space around it"},
+	}
+	is := DelistedSet(list)
+	for _, id := range []string{
+		"aaaaaaaa-0000-4000-8000-000000000001", "AAAAAAAA-0000-4000-8000-000000000001",
+		"bbbbbbbb-0000-4000-8000-000000000002", "BBBBBBBB-0000-4000-8000-000000000002",
+	} {
+		if !is(id) {
+			t.Errorf("%s is on the list and not reported delisted", id)
+		}
+	}
+	for _, id := range []string{"", "aaaaaaaa", "cccccccc-0000-4000-8000-000000000003"} {
+		if is(id) {
+			t.Errorf("%q is not on the list and reported delisted", id)
+		}
+	}
+	if DelistedSet(nil)("aaaaaaaa-0000-4000-8000-000000000001") {
+		t.Error("an empty list delists a job")
+	}
+	if got := normalDelisted(list); got[1].ID != "bbbbbbbb-0000-4000-8000-000000000002" || got[1].Reason != list[1].Reason || got[0] != list[0] {
+		t.Errorf("published ids = %+v", got)
+	}
+}
+
+// Whatever the live list holds, each entry must be able to work: its id is a
+// job id (a UUID), and the list the site consults is the list the dump
+// publishes. An id that is not a UUID matches no job and hides nothing.
+func TestLiveDelistedEntriesAreJobIDs(t *testing.T) {
+	uuid := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	for i, d := range DelistedJobs() {
+		if !uuid.MatchString(d.ID) {
+			t.Errorf("entry %d: %q is not a job id", i+1, d.ID)
+		}
+		if !IsDelisted(d.ID) || !IsDelisted(strings.ToUpper(d.ID)) {
+			t.Errorf("entry %d: %s is published in denylist.json and not hidden", i+1, d.ID)
+		}
+	}
+	if len(DelistedJobs()) != len(delisted) {
+		t.Errorf("DelistedJobs() has %d entries, the list %d", len(DelistedJobs()), len(delisted))
 	}
 }
 

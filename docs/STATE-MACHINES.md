@@ -242,8 +242,28 @@ Progress laws `rl_admit_progress` / `rl_fresh_progress` require admit while
 
 Fields: `jobs` / `companies` / `hosts` sets, `maintenance`, `message`.
 Site maintenance = env `OPENINTERN_MAINTENANCE=1` ∨ kill-switch flag.
-Failed refresh keeps last good cache. Malformed apply URL with a non-empty
-`hosts` list → fail-closed hide (security).
+Malformed apply URL with a non-empty `hosts` list → fail-closed hide
+(security).
+
+The file must be one JSON object with only those five keys, each of its
+type; `{}` hides nothing. A list, `null`, a misspelt or repeated key, `null`
+for a value or text after the object is a failed read, not an empty list
+(`docs/killswitch.example.json` is a file that loads).
+
+| State | Listings | Next read |
+|---|---|---|
+| not configured (no `OPENINTERN_KILL_SWITCH_URL`) | shown, nothing hidden | never |
+| loaded, fresh | shown minus the list | after 5 min |
+| loaded, last read failed | shown minus the last good list | after 30 s |
+| configured, never loaded | none: every page and API route answers 503 `no-store`, `Retry-After: 30`; `/api/v1/status` says `Kill switch unavailable` | after 30 s |
+
+One read runs at a time (3 s limit); requests that arrive meanwhile wait for
+it and share the result. A read is not abandoned when the request that
+started it is cancelled. Every failed read is logged with its reason, never
+with the source's address, host or path, or the file's contents. While a
+configured source hangs, one request every 30 s, and those that arrive with
+it, wait up to 3 s. "Last good" lives in one
+instance's memory, so a new instance starts in "never loaded".
 
 ---
 
@@ -275,7 +295,7 @@ Go site banner uses `StaleData` only when age > 30h.
 
 The old Next.js board showed a “DB offline” banner whenever the data
 source was the dump (the default). Go `internal/site` already gated on
-`MaxDumpAge` (30h). The Next frontend is deleted in phase 3; see
+`MaxDumpAge` (30h). The Next frontend has since been deleted; see
 changelog below.
 
 ---
@@ -373,6 +393,12 @@ when non-zero; a job without them has no strikes.
   gate's ≥5 → 0 check and hold the whole state publish. An approval of
   `company:<slug>` in `data/expected-delta.json` (which the state gate
   honours too) lets them retire on the next run.
+
+### Known gap
+
+Apply pages that are single-page apps (TikTok, ByteDance, Waymo, Workday)
+answer 200 for a closed posting, so the probe reads them as alive. Only
+board-run retirement takes those jobs down.
 
 ---
 

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -120,14 +121,34 @@ func maintenanceExempt(path string) bool {
 		path == "/favicon.ico" || path == "/icon" || path == "/apple-icon"
 }
 
+// listingsUnavailable answers a request while a kill switch is configured
+// and no list has been read from it: nothing that could carry a listing is
+// served until the site knows what to hide.
+func listingsUnavailable(w http.ResponseWriter, r *http.Request) {
+	const message = "OpenIntern can't load its listings right now. Please try again in a minute."
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Retry-After", strconv.Itoa(int(board.KillSwitchRetryInterval/time.Second)))
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		writeJSON(w, http.StatusServiceUnavailable, maintenanceResponse{Error: "Unavailable", Message: message})
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Unavailable · OpenIntern</title></head><body style="font-family:system-ui,sans-serif;max-width:36rem;margin:4rem auto;padding:0 1rem;line-height:1.5"><h1>Temporarily unavailable</h1><p>%s</p></body></html>`, maintenanceEscaped(message))
+}
+
 func (s *server) maintenanceGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if maintenanceExempt(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		killSwitch := s.store.RefreshKillSwitch(r.Context())
+		killSwitch, err := s.store.RefreshKillSwitch(r.Context())
 		if !s.maintenanceEnabled() && !killSwitch.Maintenance {
+			if err != nil {
+				listingsUnavailable(w, r)
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}

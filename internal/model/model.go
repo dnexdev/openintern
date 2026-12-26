@@ -7,12 +7,13 @@
 // files must stay identical to the published format, so never reorder fields,
 // and add new ones only at the end with a matching change in the writer.
 //
-// Encoding rules every writer of these records must follow (see
-// docs/go-rewrite/PLAN.md, "Byte compatibility"):
+// Encoding rules every writer of these records must follow:
 //   - no HTML escaping (json.Encoder.SetEscapeHTML(false));
 //   - U+2028 and U+2029 written raw, as JavaScript's JSON.stringify does;
 //   - nil slices written as [] wherever the TypeScript wrote arrays;
-//   - timestamps kept as the strings that were read, never re-formatted.
+//   - timestamps kept as the strings that were read, never re-formatted;
+//   - indentation, trailing newline and sort order as the comment at each
+//     writer says.
 package model
 
 // ATS names, as stored in companies.ats and data/companies/*.yaml.
@@ -56,7 +57,8 @@ type TermYear struct {
 }
 
 // Company is one line of companies.jsonl. Timestamps are Postgres-style
-// strings ("2026-10-23T12:00:00.123+00:00"); see PLAN.md.
+// strings ("2026-10-23T12:00:00.123+00:00"); new ones come from
+// state.PgTimestamp.
 type Company struct {
 	ID         string  `json:"id"`
 	Name       string  `json:"name"`

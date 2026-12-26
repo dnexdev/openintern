@@ -29,8 +29,15 @@ func newServer(t *testing.T, dump string, now time.Time, opts board.Options) *ht
 	t.Helper()
 	opts.DumpSource = dump
 	opts.HealthSource = dump + ".missing-health.json"
-	opts.KillSwitchSource = dump + ".missing-kill-switch.json"
+	// No kill switch, as in production today. A configured one that cannot
+	// be read would withhold every listing.
+	t.Setenv("OPENINTERN_KILL_SWITCH_URL", "")
 	opts.Now = func() time.Time { return now }
+	if opts.IsDelisted == nil {
+		// The fixture's jobs as they were recorded, whatever has been taken
+		// down since: the live delist list is not part of these tests.
+		opts.IsDelisted = func(string) bool { return false }
+	}
 	store := board.NewStore(opts)
 	mux := http.NewServeMux()
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServerFS(Static())))
@@ -391,7 +398,8 @@ func TestAssetsAndIcons(t *testing.T) {
 }
 
 // TestRealDump renders every board page and a sample of job pages over the
-// cached public dump, when it is present (see PLAN.md).
+// cached public dump, when it is present (an untracked copy of the
+// 2026-11-13 dump, 1,434 jobs).
 func TestRealDump(t *testing.T) {
 	const dump = "../../.cache/dump/jobs.json"
 	if _, err := os.Stat(dump); err != nil {
