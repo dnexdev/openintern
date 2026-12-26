@@ -21,7 +21,8 @@ import (
 )
 
 // testdata/fixtures/<name>.json.gz are board responses: real ones recorded
-// once through the TypeScript adapters (list responses trimmed to three jobs
+// once (2026-11-25, one or two boards per ATS, named by the fixture's token)
+// through the TypeScript adapters (list responses trimmed to three jobs
 // before the adapter saw them, so detail requests stay few), and syn-* ones
 // written by hand for paths real boards rarely take (errors, throttling,
 // pagination, fallbacks). <name>.golden.json is the TypeScript adapter's

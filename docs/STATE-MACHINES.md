@@ -275,7 +275,7 @@ Go site banner uses `StaleData` only when age > 30h.
 
 The old Next.js board showed a “DB offline” banner whenever the data
 source was the dump (the default). Go `internal/site` already gated on
-`MaxDumpAge` (30h). The Next frontend is deleted in phase 3; see
+`MaxDumpAge` (30h). The Next frontend has since been deleted; see
 changelog below.
 
 ---
@@ -373,6 +373,12 @@ when non-zero; a job without them has no strikes.
   gate's ≥5 → 0 check and hold the whole state publish. An approval of
   `company:<slug>` in `data/expected-delta.json` (which the state gate
   honours too) lets them retire on the next run.
+
+### Known gap
+
+Apply pages that are single-page apps (TikTok, ByteDance, Waymo, Workday)
+answer 200 for a closed posting, so the probe reads them as alive. Only
+board-run retirement takes those jobs down.
 
 ---
 
