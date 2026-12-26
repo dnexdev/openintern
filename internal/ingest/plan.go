@@ -45,10 +45,13 @@ const SuspectedBlockMinJobs = 5
 type ExistingJob struct {
 	ID            string
 	ExternalJobID string
-	IsActive      bool
-	Fingerprint   string
-	FirstSeenAt   time.Time
-	PostedAt      *time.Time
+	// ApplyURL is the stored apply link: what a searched board is asked
+	// about (PlanInput.Known).
+	ApplyURL    string
+	IsActive    bool
+	Fingerprint string
+	FirstSeenAt time.Time
+	PostedAt    *time.Time
 }
 
 // JobUpsert is a job this run writes.
@@ -127,6 +130,41 @@ type PlanInput struct {
 	EnforceApplyHosts bool
 	// CheckApplyURL is the allowlist check; nil uses the embedded registry.
 	CheckApplyURL func(companySlug, url string) registry.ApplyCheck
+	// Known is what the adapter was told about the stored jobs and what it
+	// answered. When it says a board was read through its search, Raw is
+	// the search results and not the whole board: see searchLeavesAlone.
+	Known *model.KnownPostings
+}
+
+// searchLeavesAlone reports whether a stored job that is missing from a
+// searched board's results must be left as it is. A search returns what
+// matches it and may stop early, so missing from it is not closed. The job
+// is judged only when
+//
+//   - the adapter asked the board for that posting and the board no longer
+//     lists it (Known.Gone), or
+//   - the results hold the same posting under another id, and that copy was
+//     judged: it is kept, so this record is the old one of a posting still
+//     listed, or the classifier rejects it. A copy whose details did not
+//     load proves neither, and the job stays. The same posting is the one
+//     with this apply link, or the one the adapter found under a new link
+//     (Known.ListedAt): a title or location edit changes a Workday link.
+//
+// Otherwise nothing is known about it and no rule may retire it, the
+// empty-run rule included. The last-seen sweep still ends a job no read has
+// seen for LastSeenStaleDays.
+func searchLeavesAlone(known *model.KnownPostings, row ExistingJob, byURL map[string]*model.NormalizedJob, matched map[string]bool) bool {
+	if known.Gone(row.ApplyURL) {
+		return false
+	}
+	link := row.ApplyURL
+	if now := known.ListedAt(link); now != "" {
+		link = now
+	}
+	if again := byURL[link]; again != nil {
+		return SightJob(again, matched[again.ExternalID]) == proven.JobSightingUnverified
+	}
+	return true
 }
 
 // SightJob is where an existing active job stands after this run's fetch
@@ -279,9 +317,12 @@ func PlanCompanyRun(in PlanInput) CompanyRunPlan {
 	}
 	// new Map(entries) keeps the last entry for a repeated key.
 	onBoard := map[string]*model.NormalizedJob{}
+	byURL := map[string]*model.NormalizedJob{}
 	for i := range raw {
 		onBoard[raw[i].ExternalID] = &raw[i]
+		byURL[raw[i].ApplyURL] = &raw[i]
 	}
+	searched := in.Known.Searched()
 	activeBefore := 0
 	retire := []string{}
 	for _, row := range in.Existing {
@@ -289,6 +330,9 @@ func PlanCompanyRun(in PlanInput) CompanyRunPlan {
 			continue
 		}
 		activeBefore++
+		if searched && onBoard[row.ExternalJobID] == nil && searchLeavesAlone(in.Known, row, byURL, matched) {
+			continue
+		}
 		if proven.ShouldRetireJob(run, int64(in.PriorEmptyRuns), SightJob(onBoard[row.ExternalJobID], matched[row.ExternalJobID])) {
 			retire = append(retire, row.ID)
 		}

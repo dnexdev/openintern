@@ -138,10 +138,12 @@ func TestFixturesMatchTypeScript(t *testing.T) {
 			}
 			ctx := withoutPacing(fetch.WithRoundTripper(context.Background(), rt))
 			// The goldens are the TypeScript adapters' output, which loaded
-			// every posting's details. The Workday, SmartRecruiters and
-			// Rippling adapters now skip those of titles the classifier
-			// rejects (workday_test.go, detail_skip_test.go).
-			ctx = withAllDetails(ctx)
+			// every posting's details and listed a Workday board from its
+			// first posting to its last. The Workday, SmartRecruiters and
+			// Rippling adapters now skip the details of titles the
+			// classifier rejects (workday_test.go, detail_skip_test.go), and
+			// the Workday adapter searches the board (workday_search.go).
+			ctx = withWholeWorkdayBoard(withAllDetails(ctx))
 			jobs, err := Fetch(ctx, fx.ATS, fx.Token)
 
 			goldenRaw, rerr := os.ReadFile(filepath.Join("testdata/fixtures", name+".golden.json"))

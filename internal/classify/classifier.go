@@ -40,9 +40,16 @@ var (
 // when it is false, IsTechInternship is false whatever the description says.
 // Adapters use it to skip fetching descriptions they would throw away.
 func PassesInternshipTitleGate(title string) bool {
-	return internshipTitleRE.match(title, fold(title)) && !excludeSeniorityRE.MatchString(title) &&
+	return HasInternshipWord(title) && !excludeSeniorityRE.MatchString(title) &&
 		!(excludeManagerRE.MatchString(title) && !allowedManagerRE.MatchString(title)) &&
 		!negativeDomainRE.MatchString(title)
+}
+
+// HasInternshipWord reports whether a title names an internship, a co-op or
+// an apprenticeship: the first test of PassesInternshipTitleGate. An adapter
+// that searches a board for internships keeps the results it is true for.
+func HasInternshipWord(title string) bool {
+	return internshipTitleRE.match(title, fold(title))
 }
 
 // IsTechInternship reports whether a title has an internship signal and maps

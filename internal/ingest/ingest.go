@@ -459,6 +459,18 @@ func Run(ctx context.Context, st *state.State, opts Options) (Summary, error) {
 	for i := 0; i < len(toFetch); i += Concurrency {
 		chunk := toFetch[i:min(i+Concurrency, len(toFetch))]
 		results := make([]fetched, len(chunk))
+		// What each adapter is told about the company's active jobs, and
+		// where a board read through its search answers (model.KnownPostings).
+		known := make([]*model.KnownPostings, len(chunk))
+		for k, c := range chunk {
+			var links []string
+			for _, j := range jobsByCompany[c.ID] {
+				if truthy(j.Value("is_active")) {
+					links = append(links, j.ApplyURL)
+				}
+			}
+			known[k] = model.NewKnownPostings(links)
+		}
 		var wg sync.WaitGroup
 		for k, c := range chunk {
 			wg.Add(1)
@@ -469,7 +481,7 @@ func Run(ctx context.Context, st *state.State, opts Options) (Summary, error) {
 						results[k] = fetched{err: fmt.Errorf("%v", p)}
 					}
 				}()
-				ctx, requests := fetch.CountRequests(ctx)
+				ctx, requests := fetch.CountRequests(model.WithKnownPostings(ctx, known[k]))
 				defer logCompany(opts.CompanyLog, c.Slug, c.ATS, requests, time.Now())
 				tokens := append([]string{c.BoardToken}, extraBoards[c.Slug]...)
 				raw, expired, err := FetchCompanyBoards(ctx, c.ATS, tokens, opts.Fetch)
@@ -501,7 +513,7 @@ func Run(ctx context.Context, st *state.State, opts Options) (Summary, error) {
 				if !ok {
 					return sum, fmt.Errorf("ingest: job %s: invalid first_seen_at %q", j.ID, j.FirstSeenAt)
 				}
-				e := ExistingJob{ID: j.ID, ExternalJobID: j.ExternalJobID, IsActive: truthy(j.Value("is_active")), Fingerprint: j.Fingerprint, FirstSeenAt: first}
+				e := ExistingJob{ID: j.ID, ExternalJobID: j.ExternalJobID, ApplyURL: j.ApplyURL, IsActive: truthy(j.Value("is_active")), Fingerprint: j.Fingerprint, FirstSeenAt: first}
 				if j.PostedAt != nil && *j.PostedAt != "" {
 					p, ok := date(*j.PostedAt)
 					if !ok {
@@ -520,6 +532,7 @@ func Run(ctx context.Context, st *state.State, opts Options) (Summary, error) {
 				Now:               now,
 				EnforceApplyHosts: opts.EnforceApplyHosts,
 				CheckApplyURL:     check,
+				Known:             known[k],
 			})
 			for _, u := range plan.Upserts {
 				prev := byFingerprint[u.Fingerprint]

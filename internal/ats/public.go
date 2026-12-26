@@ -11,7 +11,6 @@ import (
 	"github.com/dnexdev/openintern/internal/htmlx"
 	"github.com/dnexdev/openintern/internal/model"
 	"github.com/dnexdev/openintern/internal/safedate"
-	"github.com/dnexdev/openintern/internal/state/jsjson"
 )
 
 // jsDate is `v ? new Date(v) : null` followed by the safeDate range check
@@ -428,24 +427,15 @@ func fetchWorkday(ctx context.Context, token string) ([]model.NormalizedJob, err
 		return nil, ctx.Err()
 	}
 	defer func() { <-workdaySlots }()
-	listURL := WorkdayJobsURL(board)
-	const limit = 20
 	var postings []any
-	total := -1
-	for offset := 0; total < 0 || offset < total; offset += limit {
-		page, err := workdayJSON(ctx, listURL, fetch.Options{Method: "POST",
-			Body: string(jsjson.Marshal(jsObject("appliedFacets", jsObject(), "limit", limit, "offset", offset, "searchText", "")))})
-		if err != nil {
-			return nil, err
-		}
-		batch := array(get(page, "jobPostings"))
-		if n, ok := get(page, "total").(float64); ok {
-			total = jsTotal(n)
-		}
-		postings = append(postings, batch...)
-		if len(batch) == 0 || len(batch) < limit {
-			break
-		}
+	var err error
+	if wholeWorkdayBoard(ctx) {
+		postings, _, err = workdayPages(ctx, board, "", nil)
+	} else {
+		postings, err = workdayInternships(ctx, board)
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	details, err := MapConcurrent(ctx, postings, 1, func(ctx context.Context, p any) (workdayDetail, error) {
