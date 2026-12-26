@@ -260,7 +260,9 @@ for a value or text after the object is a failed read, not an empty list
 One read runs at a time (3 s limit); requests that arrive meanwhile wait for
 it and share the result. A read is not abandoned when the request that
 started it is cancelled. Every failed read is logged with its reason, never
-with the source address or the file's contents. "Last good" lives in one
+with the source's address, host or path, or the file's contents. While a
+configured source hangs, one request every 30 s, and those that arrive with
+it, wait up to 3 s. "Last good" lives in one
 instance's memory, so a new instance starts in "never loaded".
 
 ---

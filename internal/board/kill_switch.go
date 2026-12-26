@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -170,8 +171,9 @@ func (s *Store) killInForce(now time.Time) (value KillSwitch, err error, ok bool
 	return KillSwitch{}, nil, false
 }
 
-// killFailure says why a read failed without naming the source, which may
-// carry a token, or quoting the file, which names what is hidden.
+// killFailure says why a read failed without naming the source (address,
+// host or path: it may carry a token) or quoting the file, which names what
+// is hidden.
 func killFailure(err error, source string) string {
 	var urlErr *url.Error
 	var pathErr *fs.PathError
@@ -179,7 +181,16 @@ func killFailure(err error, source string) string {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "the source did not answer in time"
 	case errors.As(err, &urlErr):
-		return "request failed: " + strings.ReplaceAll(urlErr.Err.Error(), source, "the source")
+		// The text of a network error names the host, so only its kind is given.
+		var dnsErr *net.DNSError
+		var opErr *net.OpError
+		switch {
+		case errors.As(urlErr.Err, &dnsErr):
+			return "request failed: the host name was not found"
+		case errors.As(urlErr.Err, &opErr):
+			return "request failed: could not connect"
+		}
+		return "request failed"
 	case errors.As(err, &pathErr):
 		return "read failed: " + pathErr.Err.Error()
 	}

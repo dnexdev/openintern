@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path"
@@ -109,6 +110,7 @@ type killWorld struct {
 	kill   string
 	status int
 	hang   bool          // never answer: wait for the request to be given up
+	fail   error         // when set, the request fails with it
 	hold   chan struct{} // when set, answer only once it is closed
 	reads  atomic.Int32  // requests for the kill switch
 	ms     atomic.Int64
@@ -133,8 +135,11 @@ func (w *killWorld) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	w.reads.Add(1)
 	w.mu.Lock()
-	body, status, hang, hold := w.kill, w.status, w.hang, w.hold
+	body, status, hang, hold, fail := w.kill, w.status, w.hang, w.hold, w.fail
 	w.mu.Unlock()
+	if fail != nil {
+		return nil, fail
+	}
 	if hang {
 		<-r.Context().Done()
 		return nil, r.Context().Err()
@@ -279,6 +284,34 @@ func TestKillSwitchNeverLoadedWithholdsListings(t *testing.T) {
 			}
 			targetHidden(t, store, "after the first good read")
 		})
+	}
+}
+
+// A network failure is logged by its kind. Its own text names the host.
+func TestKillSwitchLogDoesNotNameTheHost(t *testing.T) {
+	for want, fail := range map[string]error{
+		"the host name was not found": &net.DNSError{Err: "no such host", Name: "ops.invalid", IsNotFound: true},
+		"could not connect": &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(192, 0, 2, 7), Port: 443},
+			Err: errors.New("connect to ops.invalid: connection refused")},
+		"request failed": errors.New("tls: failed to verify certificate for ops.invalid"),
+	} {
+		logged := captureLog(t)
+		world, store := newKillWorld(t, http.StatusOK, hideTarget)
+		world.mu.Lock()
+		world.fail = fail
+		world.mu.Unlock()
+		if _, err := store.RefreshKillSwitch(context.Background()); !errors.Is(err, ErrKillSwitchUnavailable) {
+			t.Fatalf("%s: err = %v", want, err)
+		}
+		out := logged.String()
+		if !strings.Contains(out, want) {
+			t.Errorf("log %q does not say %q", out, want)
+		}
+		for _, secret := range []string{"ops.invalid", "secret-token", "192.0.2.7", "kill.json"} {
+			if strings.Contains(out, secret) {
+				t.Errorf("the log names %q: %q", secret, out)
+			}
+		}
 	}
 }
 
