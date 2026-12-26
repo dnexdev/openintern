@@ -18,6 +18,10 @@ import (
 // visibility has changed: the same dump, the same kill-switch sets, the same
 // apply-host mode, and a clock inside [from, until]. Everything in it is
 // read-only.
+//
+// No set is shared for longer than liveSetMaxAge. Nothing known needs that
+// limit; it is there so that a cause of staleness nobody has thought of
+// cannot outlast it.
 type liveSet struct {
 	dump        *model.JobsDump
 	ks          KillSwitch // its own copies of the three sets
@@ -29,6 +33,8 @@ type liveSet struct {
 	pages   [3]func() []familyAcc     // the unfiltered board in each sort
 	options func() []CompanyOption
 }
+
+const liveSetMaxAge = time.Minute
 
 func (c *liveSet) holds(dump *model.JobsDump, ks KillSwitch, mode registry.ApplyHostMode, nowMS int64) bool {
 	return c != nil && c.dump == dump && c.mode == mode && c.from <= nowMS && nowMS <= c.until &&
@@ -81,10 +87,17 @@ func (s *Store) live(ctx context.Context) (*liveSet, error) {
 		return c, nil
 	}
 	c := s.buildLive(dump, ks, mode, now)
-	if registry.ApplyHostModeFromEnv() == mode {
-		s.liveCache.Store(c)
-	}
+	s.liveCache.Store(c)
 	return c, nil
+}
+
+// publishable is the part of visibility that does not depend on the clock:
+// the hand-kept delist, the kill switch and the apply-host gate.
+func (s *Store) publishable(job model.DumpJob, ks KillSwitch, applyURLAllowed func(companySlug, applyURL string) bool) bool {
+	if s.isDelisted(job.ID) || killed(job.Company.Slug, job.ID, job.ApplyURL, ks) {
+		return false
+	}
+	return applyURLAllowed(job.Company.Slug, job.ApplyURL)
 }
 
 func (s *Store) buildLive(dump *model.JobsDump, ks KillSwitch, mode registry.ApplyHostMode, now time.Time) *liveSet {
@@ -94,11 +107,21 @@ func (s *Store) buildLive(dump *model.JobsDump, ks KillSwitch, mode registry.App
 		ks:    KillSwitch{Jobs: maps.Clone(ks.Jobs), Companies: maps.Clone(ks.Companies), Hosts: maps.Clone(ks.Hosts)},
 		mode:  mode,
 		from:  nowMS,
-		until: math.MaxInt64,
+		until: nowMS + liveSetMaxAge.Milliseconds(),
 		jobs:  make([]model.DumpJob, 0, len(dump.Jobs)),
 	}
+	// The registry's gate reads the mode from the environment on every call.
+	// The whole set is built under the one mode it is filed under instead. A
+	// replaced gate is asked as it is; its sets are never shared.
+	applyURLAllowed := s.applyURLAllowed
+	if s.shareLive {
+		allowlist := registry.Default()
+		applyURLAllowed = func(companySlug, applyURL string) bool {
+			return allowlist.ApplyURLAllowed(companySlug, applyURL, mode)
+		}
+	}
 	for _, job := range dump.Jobs {
-		if !s.publishable(job, ks) || !s.isPublic(job, now) {
+		if !s.publishable(job, ks, applyURLAllowed) || !s.isPublic(job, now) {
 			// Not public now means not public later either: a stale job stays
 			// stale (law fr_stale_monotone) and the other reasons do not
 			// depend on the clock.

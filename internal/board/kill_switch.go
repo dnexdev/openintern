@@ -8,8 +8,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-
-	"github.com/dnexdev/openintern/internal/model"
 )
 
 type KillSwitch struct {
@@ -182,11 +180,4 @@ func killed(companySlug, jobID, applyURL string, ks KillSwitch) bool {
 	}
 	_, ok := ks.Hosts[strings.ToLower(u.Hostname())]
 	return ok
-}
-
-func (s *Store) publishable(job model.DumpJob, ks KillSwitch) bool {
-	if s.isDelisted(job.ID) || killed(job.Company.Slug, job.ID, job.ApplyURL, ks) {
-		return false
-	}
-	return s.applyURLAllowed(job.Company.Slug, job.ApplyURL)
 }
