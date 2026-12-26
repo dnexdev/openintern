@@ -123,6 +123,14 @@ is waited out (30s to 4 min, or the Retry-After) before the same page is asked
 for again. Only when 25 tenants in a row refuse does the run stop asking
 Workday. The run log has a `[workday]` line for every refusal and wait.
 
+A Workday board is read through its own search, one request per kind of
+title (`intern`, `co-op`, `coop`, `apprentice`), because a board holds
+hundreds of postings and few are internships. A title that only says "year
+at <company>" has no word to search for and is not found. Since the results
+are not the whole board, a stored job missing from them is retired only
+after the board was asked for that posting by its requisition number and did
+not return it (`internal/ats/workday_search.go`).
+
 Do **not** add LinkedIn scrapers, browser automation, or X (its terms forbid
 scraping; removed 2026-10-24).
 

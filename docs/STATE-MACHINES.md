@@ -76,6 +76,20 @@ leave jobs alone (`internal/ingest/ingest.go` around the fetch-error branch).
 `BoardRunFailed` exists in the proven API for the laws; the planner emits
 listed / empty / expired only.
 
+**Searched boards (Workday).** The adapter reads a Workday board through
+the board's search, so the results are not the whole board and "gone" is not
+"missing from the results". Ingest hands the adapter the apply links of the
+company's active jobs (`model.KnownPostings`). The adapter asks the board
+for each one its searches did not return, by requisition number, and marks
+as gone only those the board does not return then either, and only after
+that same kind of request found a posting the board lists. In the table
+above a stored job missing from a searched board is `gone` only when it is
+marked so, or when the results hold its apply link under another id and that
+copy was judged; otherwise the run says nothing about it and no rule retires it
+(`searchLeavesAlone` in `internal/ingest/plan.go`). A search with no
+internship title in it is an `empty` run. The last-seen sweep still ends a
+job no run has seen for 14 days.
+
 ### Concurrency / retries
 
 Ingest fetches companies in chunks of 8 (`Concurrency`) with a wait-group;

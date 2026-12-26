@@ -98,8 +98,11 @@ func (s *workdayThrottleStub) RoundTrip(req *http.Request) (*http.Response, erro
 		`{"total":`+strconv.Itoa(s.total)+`,"jobPostings":[`+strings.Join(postings, ",")+`]}`)
 }
 
+// gateCtx reads boards whole, page after page, so these tests can count
+// pages. The gate is the same for a searched board
+// (TestWorkdaySearchGoesThroughTheGate).
 func gateCtx(g *workdayGate, stub http.RoundTripper) context.Context {
-	return withWorkdayGate(fetch.WithRoundTripper(context.Background(), stub), g)
+	return withWholeWorkdayBoard(withWorkdayGate(fetch.WithRoundTripper(context.Background(), stub), g))
 }
 
 // A 429 in the middle of a board is waited out and the same page asked for
