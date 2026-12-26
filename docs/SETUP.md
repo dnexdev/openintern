@@ -44,16 +44,17 @@ nothing in the daily pipeline reads it anymore.
    - Optional: `HEALTH_SNAPSHOT_URL`
    - Optional: `OPENINTERN_KILL_SWITCH_URL`
    - Optional: `OPENINTERN_MAINTENANCE=1` for a full-site 503
-   - Optional: `OPENINTERN_RELOAD_AHEAD=off` to download the dump only while a request waits for it
+   - Optional: `OPENINTERN_RELOAD_AHEAD=on` to reload the dump behind a request before its hour ends (`off`, the default: only while a request waits for it)
    - Optional: `API_RATE_LIMIT_PER_MINUTE` (default 60; empty string denies all)
    - Optional: `OPENINTERN_APPLY_HOSTS` (`warn` default, `enforce`, or `off`)
    - Optional: `OPENINTERN_ANALYTICS=vercel` to load Vercel Web Analytics
 4. Domains → add **`openintern.dev`** and point DNS at Vercel.
 5. Ingest/dumps stay on **GitHub Actions** (not Vercel Cron).
 
-The function loads the dump into memory and refreshes it about hourly: a
-request in the last 10 minutes of the hour starts the reload behind itself,
-otherwise the first request after the hour waits for it. Cold starts fetch
+The function loads the dump into memory and refreshes it about hourly: the
+first request after the hour waits for the reload. With
+`OPENINTERN_RELOAD_AHEAD=on` a request in the last 10 minutes of the hour
+starts it behind itself instead. Cold starts fetch
 `JOBS_DUMP_URL` once per instance.
 
 ### Local parity

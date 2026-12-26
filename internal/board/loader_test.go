@@ -715,3 +715,34 @@ func TestLoaderCallsInARowShareOneFailure(t *testing.T) {
 		}
 	})
 }
+
+// With reloads behind requests off, a load can still outlive the request
+// that started it, when that visitor leaves. If the instance is then frozen
+// and the load never ends, the next request replaces it and waits for a
+// fresh one, which is what it always did after the hour.
+func TestLoaderAbandonedLoadLostWithoutReloadAhead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := loaded(t)
+		f.policy.ahead = false
+		f.clock.add(testRefresh)
+		ctx, cancel := context.WithCancel(context.Background())
+		left := make(chan string, 1)
+		go func() {
+			value, _ := f.get(ctx)
+			left <- value
+		}()
+		synctest.Wait()
+		cancel()
+		if got := <-left; got != "v1" {
+			t.Fatalf("leaving visitor got %q", got)
+		}
+		f.wantLoads(2, "the load goes on without its request")
+
+		f.clock.add(30 * time.Minute) // frozen: the load never answered
+		p := f.request()
+		f.wantLoads(3, "lost load replaced")
+		f.wantWaiting(p, "expired copy")
+		f.host.answer("v2", nil)
+		f.want(p, "v2", "replacement load")
+	})
+}

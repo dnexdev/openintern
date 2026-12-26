@@ -195,14 +195,14 @@ func (s *Store) jobsDump(ctx context.Context) (*model.JobsDump, error) {
 }
 
 // loadPolicy is shared by the three files but for the pause between loads
-// while there is no copy. OPENINTERN_RELOAD_AHEAD=off stops every reload
-// that no request waits for; it is read on each call.
+// while there is no copy. Reloads that no request waits for are off unless
+// OPENINTERN_RELOAD_AHEAD=on; it is read on each call.
 func (s *Store) loadPolicy(retry, retryMax time.Duration) loadPolicy {
 	return loadPolicy{
 		refresh:  s.dumpRefresh,
 		retry:    retry,
 		retryMax: retryMax,
-		ahead:    os.Getenv("OPENINTERN_RELOAD_AHEAD") != "off",
+		ahead:    os.Getenv("OPENINTERN_RELOAD_AHEAD") == "on",
 	}
 }
 

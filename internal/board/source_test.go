@@ -2,6 +2,7 @@ package board
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -163,27 +164,35 @@ func TestHangingHostCostsOneAttempt(t *testing.T) {
 	}
 }
 
-// OPENINTERN_RELOAD_AHEAD=off: the file host is only asked while a request
-// waits for the answer.
-func TestReloadAheadSwitch(t *testing.T) {
+// Reloads behind a request are off unless OPENINTERN_RELOAD_AHEAD=on. By
+// default the hour ends as it always has: nothing is fetched in its last
+// minutes, and the first request after it waits for the load.
+func TestReloadAheadIsOptIn(t *testing.T) {
 	for _, c := range []struct {
 		setting    string
 		wantBehind int32
-	}{{"", 1}, {"off", 0}} {
+	}{{"", 0}, {"off", 0}, {"1", 0}, {"on", 1}} {
 		t.Setenv("OPENINTERN_RELOAD_AHEAD", c.setting)
 		var hits atomic.Int32
 		host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			hits.Add(1)
-			_, _ = w.Write([]byte(testJobsBody))
+			n := hits.Add(1)
+			fmt.Fprintf(w, `{"generatedAt":"load %d","jobs":[]}`, n)
 		}))
 		now := time.Date(2026, time.November, 25, 1, 0, 0, 0, time.UTC)
 		store := NewStore(Options{DumpSource: host.URL + "/jobs.json", Now: func() time.Time { return now }})
-		if _, err := store.jobsDump(context.Background()); err != nil {
-			t.Fatal(err)
+		generated := func() string {
+			dump, err := store.jobsDump(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return dump.GeneratedAt
+		}
+		if got := generated(); got != "load 1" {
+			t.Fatalf("first = %q", got)
 		}
 		now = now.Add(DumpRefreshInterval - time.Minute)
-		if _, err := store.jobsDump(context.Background()); err != nil {
-			t.Fatal(err)
+		if got := generated(); got != "load 1" {
+			t.Fatalf("OPENINTERN_RELOAD_AHEAD=%q, last minute of the hour: %q, want the copy in hand", c.setting, got)
 		}
 		deadline := time.Now().Add(2 * time.Second)
 		for hits.Load() < 1+c.wantBehind && time.Now().Before(deadline) {
@@ -193,6 +202,12 @@ func TestReloadAheadSwitch(t *testing.T) {
 		if got := hits.Load() - 1; got != c.wantBehind {
 			t.Errorf("OPENINTERN_RELOAD_AHEAD=%q: %d reloads behind the request, want %d", c.setting, got, c.wantBehind)
 		}
+		if c.wantBehind == 0 {
+			now = now.Add(time.Minute)
+			if got := generated(); got != "load 2" || hits.Load() != 2 {
+				t.Errorf("OPENINTERN_RELOAD_AHEAD=%q, first request after the hour: %q after %d loads, want it to wait for load 2", c.setting, got, hits.Load())
+			}
+		}
 		host.Close()
 	}
 }
@@ -200,6 +215,7 @@ func TestReloadAheadSwitch(t *testing.T) {
 // A dump swapped in by a reload that ran behind a request reaches the shared
 // public job set: the listing it dropped is gone on the next request.
 func TestReloadBehindRequestReplacesPublicSet(t *testing.T) {
+	t.Setenv("OPENINTERN_RELOAD_AHEAD", "on")
 	now := time.Date(2026, time.November, 25, 1, 0, 0, 0, time.UTC)
 	store, directory := fileStore(t, &now)
 	ctx := context.Background()
