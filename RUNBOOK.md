@@ -12,6 +12,7 @@ contained.
 | Kill switch file | Hide a job, company or apply host; or maintenance mode | Edit `killswitch.json` in the `openintern-ops` repo in the GitHub app | ≤ 10 min |
 | `OPENINTERN_MAINTENANCE=1` | Whole site and API answer 503 (status stays up) | Vercel → Settings → Environment Variables, then Redeploy | ~2 min |
 | `JOBS_DUMP_URL` | Serve a known-good snapshot instead of `dump-latest` | Set to `https://github.com/dnexdev/openintern/releases/download/dump-YYYY-MM-DD/jobs.json`, then Redeploy | ~2 min |
+| `OPENINTERN_RELOAD_AHEAD=off` | The dump is only downloaded while a request waits for it (no reload started behind a request before the hour ends or after a failed check) | Vercel → Settings → Environment Variables, then Redeploy | ~2 min |
 | Disable Ingest / Dump | Stop new data | Actions → workflow → ⋯ → Disable workflow | immediate |
 | Instant rollback | Previous production deploy | Vercel → Deployments → ⋯ → Promote | ~1 min |
 

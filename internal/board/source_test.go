@@ -106,7 +106,7 @@ func TestHealthSnapshotValidity(t *testing.T) {
 		if snapshot, err := store.HealthSnapshot(ctx); err == nil {
 			t.Fatalf("%s: accepted as %+v", invalid, snapshot)
 		}
-		now = now.Add(loadRetryPause)
+		now = now.Add(retryWithoutCopyMax)
 	}
 	writeTestFile(t, path, testHealthBody)
 	first, err := store.HealthSnapshot(ctx)
@@ -160,5 +160,39 @@ func TestHangingHostCostsOneAttempt(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("took %v, want about one timeout", elapsed)
+	}
+}
+
+// OPENINTERN_RELOAD_AHEAD=off: the file host is only asked while a request
+// waits for the answer.
+func TestReloadAheadSwitch(t *testing.T) {
+	for _, c := range []struct {
+		setting    string
+		wantBehind int32
+	}{{"", 1}, {"off", 0}} {
+		t.Setenv("OPENINTERN_RELOAD_AHEAD", c.setting)
+		var hits atomic.Int32
+		host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			_, _ = w.Write([]byte(testJobsBody))
+		}))
+		now := time.Date(2026, time.November, 25, 1, 0, 0, 0, time.UTC)
+		store := NewStore(Options{DumpSource: host.URL + "/jobs.json", Now: func() time.Time { return now }})
+		if _, err := store.jobsDump(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(DumpRefreshInterval - time.Minute)
+		if _, err := store.jobsDump(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for hits.Load() < 1+c.wantBehind && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(20 * time.Millisecond)
+		if got := hits.Load() - 1; got != c.wantBehind {
+			t.Errorf("OPENINTERN_RELOAD_AHEAD=%q: %d reloads behind the request, want %d", c.setting, got, c.wantBehind)
+		}
+		host.Close()
 	}
 }

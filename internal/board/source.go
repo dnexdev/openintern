@@ -183,7 +183,19 @@ func (s *Store) readSource(ctx context.Context, source string, limit int64) ([]b
 }
 
 func (s *Store) jobsDump(ctx context.Context) (*model.JobsDump, error) {
-	return s.dump.get(ctx, s.now, s.dumpRefresh, loadRetryPause, s.loadJobs)
+	return s.dump.get(ctx, s.now, s.loadPolicy(retryWithoutCopy, retryWithoutCopyMax), s.loadJobs)
+}
+
+// loadPolicy is shared by the three files but for the pause between loads
+// while there is no copy. OPENINTERN_RELOAD_AHEAD=off stops every reload
+// that no request waits for; it is read on each call.
+func (s *Store) loadPolicy(retry, retryMax time.Duration) loadPolicy {
+	return loadPolicy{
+		refresh:  s.dumpRefresh,
+		retry:    retry,
+		retryMax: retryMax,
+		ahead:    os.Getenv("OPENINTERN_RELOAD_AHEAD") != "off",
+	}
 }
 
 func (s *Store) loadJobs(ctx context.Context) (*model.JobsDump, error) {
@@ -207,7 +219,7 @@ func (s *Store) loadJobs(ctx context.Context) (*model.JobsDump, error) {
 // companiesDump reports false while companies.json has never loaded. Older
 // releases do not publish it, so that answer stands for a whole interval.
 func (s *Store) companiesDump(ctx context.Context) ([]model.DumpCompany, bool) {
-	companies, err := s.companies.get(ctx, s.now, s.dumpRefresh, s.dumpRefresh, s.loadCompanies)
+	companies, err := s.companies.get(ctx, s.now, s.loadPolicy(s.dumpRefresh, s.dumpRefresh), s.loadCompanies)
 	if err != nil {
 		return nil, false
 	}
@@ -230,7 +242,7 @@ func (s *Store) loadCompanies(ctx context.Context) ([]model.DumpCompany, error) 
 }
 
 func (s *Store) HealthSnapshot(ctx context.Context) (*HealthSnapshot, error) {
-	return s.health.get(ctx, s.now, s.dumpRefresh, loadRetryPause, s.loadHealth)
+	return s.health.get(ctx, s.now, s.loadPolicy(retryWithoutCopy, retryWithoutCopyMax), s.loadHealth)
 }
 
 func (s *Store) loadHealth(ctx context.Context) (*HealthSnapshot, error) {

@@ -2,6 +2,7 @@ package board
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -14,10 +15,24 @@ const (
 	// file more often: this adds at most a fifth to the reloads.
 	aheadFraction = 6
 
-	// loadRetryPause spaces attempts after a failure: a failed reload that
-	// ran behind a request is not started again sooner, and a failure with no
-	// copy to fall back on is answered from memory for this long.
-	loadRetryPause = 5 * time.Second
+	// After a failed load the next one starts no sooner than a pause counted
+	// from the failed load's start. The pause doubles with each further
+	// failure.
+	//
+	// With no copy every request is an error, so the first retry is quick:
+	// 1, 2, 4, 8, then every 10 seconds: six loads a minute at most, no more
+	// than a file host that hangs gets anyway.
+	retryWithoutCopy    = time.Second
+	retryWithoutCopyMax = HTTPTimeout
+	// With a copy to serve nobody is waiting: 30 seconds, 1, 2, 4 minutes,
+	// then every 5 minutes.
+	retryBehindCopy    = 30 * time.Second
+	retryBehindCopyMax = 5 * time.Minute
+
+	// failureEcho is how long after a failed load a newly arriving request
+	// is answered with its error instead of starting the next load. It
+	// covers calls made in a row by one request and nothing longer.
+	failureEcho = 100 * time.Millisecond
 
 	// loadLostAfter is when a running load is given up on. A load ends within
 	// HTTPTimeout, so one older than this was suspended with its instance
@@ -26,19 +41,33 @@ const (
 	loadLostAfter = 2 * HTTPTimeout
 )
 
+// loadPolicy is how one file is kept.
+type loadPolicy struct {
+	refresh time.Duration
+	// retry and retryMax space the loads while there is no copy.
+	retry, retryMax time.Duration
+	// ahead lets a request start a reload behind itself: near the end of the
+	// interval, and after a failed check. Without it every load has a
+	// request waiting for it.
+	ahead bool
+}
+
 // loader keeps the copy of one published file. At most one load runs at a
 // time, it is not tied to the request that started it, and every request
 // that has to wait shares its result.
 //
 // A copy is served for at most the refresh interval after it was checked,
-// the bound the site has always had. Past it, requests wait for the load
-// and get the old copy only if the load fails.
+// the bound the site has always had. Past it, requests wait for a load and
+// get the old copy only once a load has failed. A request waits at most
+// HTTPTimeout for that, the time one attempt of its own could take.
 type loader[T any] struct {
 	mu        sync.Mutex
 	value     T
 	has       bool
-	checkedAt time.Time // start of the load that last confirmed or kept the copy
-	recheck   bool      // the copy was kept because a due load failed
+	checkedAt time.Time // when the copy was confirmed, or kept after a failed check
+	recheck   bool      // the copy was kept after a failed check
+	failures  int       // loads failed in a row
+	lastStart time.Time
 	failedAt  time.Time
 	err       error // the last load's error, nil after a success
 	run       *loadRun
@@ -47,59 +76,104 @@ type loader[T any] struct {
 type loadRun struct {
 	done    chan struct{} // closed when the load has ended
 	started time.Time
-	due     bool // started with no copy inside its interval
-	settled bool // ended as the current load, not as a replaced one
-	err     error
+	err     error // set before done is closed
 	cancel  context.CancelFunc
 }
 
-// get returns the copy. errorFor is how long a failure is answered from
-// memory while there is no copy at all.
-func (l *loader[T]) get(ctx context.Context, now func() time.Time, refresh, errorFor time.Duration, load func(context.Context) (T, error)) (T, error) {
+func (l *loader[T]) get(ctx context.Context, now func() time.Time, p loadPolicy, load func(context.Context) (T, error)) (T, error) {
 	var zero T
+	var arrived time.Time // by the caller's clock
+	var began time.Time   // when the waiting began, by the real clock
+	var timer *time.Timer
+	var waited *loadRun
+	failed := false // a load failed while this request waited
 	for {
 		l.mu.Lock()
 		// Wall clock: a suspended instance must not see its copy as younger than it is.
 		t := now().Round(0)
-		if age := t.Sub(l.checkedAt); l.has && age < refresh {
-			if (l.recheck || age >= refresh-refresh/aheadFraction) && t.Sub(l.failedAt) >= loadRetryPause {
-				l.start(t, false, now, load)
+		if arrived.IsZero() {
+			arrived = t
+		}
+		if waited != nil {
+			select {
+			case <-waited.done:
+				failed = failed || waited.err != nil
+			default:
+			}
+		}
+		if age := t.Sub(l.checkedAt); l.has && age < p.refresh {
+			if p.ahead && (l.recheck || age >= p.refresh-p.refresh/aheadFraction) && l.mayRetry(t, retryBehindCopy, retryBehindCopyMax) {
+				l.start(t, false, p, now, load)
 			}
 			value := l.value
 			l.mu.Unlock()
 			return value, nil
 		}
-		if !l.has && l.err != nil && t.Sub(l.failedAt) < errorFor {
+		if failed && time.Since(began) >= HTTPTimeout {
+			// A load has failed and this request has waited as long as an
+			// attempt of its own would have taken. A load that is only slow
+			// never gets here: it is waited out.
+			if !l.has {
+				err := l.err
+				l.mu.Unlock()
+				if err == nil { // the load that failed was a replaced one
+					err = context.DeadlineExceeded
+				}
+				return zero, err
+			}
+			// The old copy stands for one more interval, counted from when
+			// the request arrived, as after any failed check.
+			l.checkedAt, l.recheck = arrived, true
+			value := l.value
+			l.mu.Unlock()
+			return value, nil
+		}
+		// No copy and the last load failed: answered from memory until the
+		// next load is due. A request that was already waiting when it
+		// failed goes on to the next load; one that arrives just after (the
+		// home page asks three times in a row) does not start it.
+		if !l.has && l.run == nil && l.err != nil && (!l.mayRetry(t, p.retry, p.retryMax) || waited == nil && t.Sub(l.failedAt) < failureEcho) {
 			err := l.err
 			l.mu.Unlock()
 			return zero, err
 		}
-		run := l.start(t, true, now, load)
+		waited = l.start(t, true, p, now, load)
 		l.mu.Unlock()
 
+		if timer == nil {
+			timer = time.NewTimer(HTTPTimeout)
+			defer timer.Stop()
+			began = time.Now()
+		}
 		select {
-		case <-run.done:
+		case <-waited.done:
+		case <-timer.C:
 		case <-ctx.Done():
+			// The visitor left. The load carries on for the next one.
+			l.mu.Lock()
+			value, has := l.value, l.has
+			l.mu.Unlock()
+			if has {
+				return value, nil
+			}
 			return zero, ctx.Err()
 		}
-		l.mu.Lock()
-		value, has, settled, err := l.value, l.has, run.due && run.settled, run.err
-		l.mu.Unlock()
-		if !settled {
-			// The load was started inside the interval and failed after it,
-			// or it was replaced: look again.
-			continue
-		}
-		if has {
-			return value, nil // the new copy, or the old one when the load failed
-		}
-		return zero, err
 	}
 }
 
+// mayRetry reports whether enough time has passed since the last load began
+// for another one, given how many have failed in a row. The caller holds l.mu.
+func (l *loader[T]) mayRetry(t time.Time, pause, pauseMax time.Duration) bool {
+	for i := 1; i < l.failures && pause < pauseMax; i++ {
+		pause *= 2
+	}
+	return l.failures == 0 || t.Sub(l.lastStart) >= min(pause, pauseMax)
+}
+
 // start returns the running load, beginning one if there is none or the
-// running one is lost. The caller holds l.mu.
-func (l *loader[T]) start(t time.Time, due bool, now func() time.Time, load func(context.Context) (T, error)) *loadRun {
+// running one is lost. due says a request is waiting on it because there is
+// no copy inside its interval. The caller holds l.mu.
+func (l *loader[T]) start(t time.Time, due bool, p loadPolicy, now func() time.Time, load func(context.Context) (T, error)) *loadRun {
 	if run := l.run; run != nil {
 		if t.Sub(run.started) < loadLostAfter {
 			return run
@@ -107,29 +181,43 @@ func (l *loader[T]) start(t time.Time, due bool, now func() time.Time, load func
 		run.cancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	run := &loadRun{done: make(chan struct{}), started: t, due: due, cancel: cancel}
-	l.run = run
+	run := &loadRun{done: make(chan struct{}), started: t, cancel: cancel}
+	l.run, l.lastStart = run, t
 	go func() {
 		defer cancel()
-		value, err := load(ctx)
+		value, err := guarded(ctx, load)
 		l.mu.Lock()
+		run.err = err
 		if l.run == run { // a replaced load's result is dropped: it may be the older one
 			l.run = nil
-			run.settled, run.err = true, err
 			if err == nil {
 				l.value, l.has, l.checkedAt = value, true, t
-				l.recheck, l.failedAt, l.err = false, time.Time{}, nil
+				l.recheck, l.failures, l.err = false, 0, nil
 			} else {
-				l.failedAt, l.err = now().Round(0), err
-				if due {
+				l.failures, l.err, l.failedAt = l.failures+1, err, now().Round(0)
+				if due && l.has {
 					// As before: a failed check keeps the old copy for one
-					// more interval. Requests now retry behind themselves.
-					l.checkedAt, l.recheck = t, l.has
+					// more interval.
+					if now().Round(0).Sub(l.checkedAt) >= p.refresh {
+						l.checkedAt = t
+					}
+					l.recheck = true
 				}
 			}
 		}
+		close(run.done) // under the lock: whoever holds it sees the load ended and its result together
 		l.mu.Unlock()
-		close(run.done)
 	}()
 	return run
+}
+
+// guarded runs load and turns a panic into a failed load. A load runs on its
+// own goroutine, where a panic would end the process instead of one request.
+func guarded[T any](ctx context.Context, load func(context.Context) (T, error)) (value T, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("load panicked: %v", r)
+		}
+	}()
+	return load(ctx)
 }
