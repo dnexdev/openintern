@@ -9,7 +9,7 @@ contained.
 
 | Lever | Effect | How | Delay |
 |---|---|---|---|
-| Kill switch file | Hide a job, company or apply host; or maintenance mode | Edit `killswitch.json` in the `openintern-ops` repo in the GitHub app | ≤ 10 min |
+| Kill switch file | Hide a job, company or apply host; or maintenance mode | Edit `killswitch.json` in the `openintern-ops` repo in the GitHub app | ≤ 10 min on pages, ≤ 11 min on the API (5 for GitHub's copy of the file, 5 until the site reads it again, 1 for cached API answers) |
 | `OPENINTERN_MAINTENANCE=1` | Whole site and API answer 503 (status stays up) | Vercel → Settings → Environment Variables, then Redeploy | ~2 min |
 | `JOBS_DUMP_URL` | Serve a known-good snapshot instead of `dump-latest` | Set to `https://github.com/dnexdev/openintern/releases/download/dump-YYYY-MM-DD/jobs.json`, then Redeploy | ~2 min |
 | Disable Ingest / Dump | Stop new data | Actions → workflow → ⋯ → Disable workflow | immediate |
