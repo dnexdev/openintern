@@ -30,14 +30,25 @@ import (
 //	             unknown and missing keys, lone surrogates, U+2028/9)
 var goldenNow = time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
 
+// recordedDelisted is the delist list on the day the expected files under
+// testdata were recorded. The tests publish with it, not with the live list
+// in internal/registry, so a takedown added there changes nothing here.
+var recordedDelisted = []registry.Delisted{
+	{ID: "cbb76a8d-0726-4a2a-b84d-8f359be23a90", Reason: "#24 Khan Academy SWE Intern Summer 2027: closed (Greenhouse 404), 2026-10-24"},
+}
+
 func optsFor(mode registry.ApplyHostMode) Options {
 	reg := registry.Default()
-	return Options{ApplyURLAllowed: func(slug, url string) bool {
-		if mode == registry.ApplyHostsWarn {
-			return true // warn mode publishes everything; it only logs
-		}
-		return reg.ApplyURLAllowed(slug, url, mode)
-	}}
+	return Options{
+		ApplyURLAllowed: func(slug, url string) bool {
+			if mode == registry.ApplyHostsWarn {
+				return true // warn mode publishes everything; it only logs
+			}
+			return reg.ApplyURLAllowed(slug, url, mode)
+		},
+		IsDelisted: registry.DelistedSet(recordedDelisted),
+		Delisted:   recordedDelisted,
+	}
 }
 
 func loadGzState(t *testing.T, dir string) *state.State {
