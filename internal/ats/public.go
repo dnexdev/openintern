@@ -6,7 +6,6 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/dnexdev/openintern/internal/classify"
 	"github.com/dnexdev/openintern/internal/fetch"
 	"github.com/dnexdev/openintern/internal/htmlx"
 	"github.com/dnexdev/openintern/internal/model"
@@ -460,11 +459,14 @@ func fetchWorkday(ctx context.Context, token string) ([]model.NormalizedJob, err
 		if !isStr {
 			return fallback, nil
 		}
-		// The classifier rejects this title before it reads a description, so
-		// the detail request (one per posting, thousands on big boards) is
-		// skipped. Only the external id differs from a fetched detail, and no
-		// stored job can carry it: only classified jobs are stored.
-		if !allDetails(ctx) && !classify.PassesInternshipTitleGate(textOr(get(p, "title"), "Untitled")) {
+		// The classifier rejects this title whatever the description says,
+		// so the detail request is skipped. A refused one would have failed
+		// the whole board, for a description nothing reads. A posting that
+		// passes the title gate and that a stored job stands on, under its
+		// old link or the one the board lists it at now, is still asked for
+		// (rejectedUnread): its id comes from the detail, and the plan
+		// matches the stored job by it.
+		if !allDetails(ctx) && rejectedUnread(ctx, textOr(get(p, "title"), "Untitled"), pathStr, WorkdayApplyURL(board, pathStr)) {
 			return fallback, nil
 		}
 		detail, err := workdayJSON(ctx, WorkdayDetailURL(board, pathStr), fetch.Options{})

@@ -202,23 +202,26 @@ func allDetails(ctx context.Context) bool {
 // the classifier rejects the list title whatever the description says, so
 // the list entry is all the plan needs. An entry without a title says
 // nothing about the posting and keeps its detail request.
+func skipDetail(ctx context.Context, listTitle, id, link string) bool {
+	return !allDetails(ctx) && listTitle != "" && rejectedUnread(ctx, listTitle, id, link)
+}
+
+// rejectedUnread reports whether the classifier rejects a posting on its
+// title, so that nothing would read its description.
 //
-// A title that fails the title gate is always skipped. One that passes the
+// A title that fails the title gate always counts. One that passes the
 // gate and is rejected all the same, for naming no role
-// (classify.TitleRejected), is skipped unless an active stored job is this
+// (classify.TitleRejected), counts unless an active stored job is this
 // posting: one with the external id or the apply link the list entry gives
 // it (model.KnownPostings.Stored). That posting's detail is still asked
 // for, so the plan sees of a stored job what it saw before this rule, and
 // retires it on a description that loaded or keeps it as unverified when
 // the request failed, as it did.
-func skipDetail(ctx context.Context, listTitle, id, link string) bool {
-	if allDetails(ctx) || listTitle == "" {
-		return false
-	}
-	if !classify.PassesInternshipTitleGate(listTitle) {
+func rejectedUnread(ctx context.Context, title, id, link string) bool {
+	if !classify.PassesInternshipTitleGate(title) {
 		return true
 	}
-	return classify.TitleRejected(listTitle) && !model.KnownPostingsFrom(ctx).Stored(id, link)
+	return classify.TitleRejected(title) && !model.KnownPostingsFrom(ctx).Stored(id, link)
 }
 
 // pause is the TypeScript sleep(ms) between pages.
