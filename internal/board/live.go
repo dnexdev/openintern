@@ -57,7 +57,11 @@ func freshUntil(job model.DumpJob) (int64, bool) {
 // and the clock are read on every call, exactly as before; only the work that
 // follows from them is shared.
 func (s *Store) live(ctx context.Context) (*liveSet, error) {
-	ks := s.RefreshKillSwitch(ctx)
+	ks, err := s.RefreshKillSwitch(ctx)
+	if err != nil {
+		// No list of what to hide: show nothing.
+		return nil, err
+	}
 	dump, err := s.jobsDump(ctx)
 	if err != nil {
 		return nil, err

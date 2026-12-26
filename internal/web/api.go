@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"math"
 	"net/http"
 	"strconv"
@@ -423,6 +424,10 @@ type downStatusResponse struct {
 func (s *server) statusAPI(w http.ResponseWriter, request *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	status, err := s.store.DumpStatus(request.Context())
+	if errors.Is(err, board.ErrKillSwitchUnavailable) {
+		writeJSON(w, http.StatusServiceUnavailable, downStatusResponse{Status: "down", Error: "Kill switch unavailable"})
+		return
+	}
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, downStatusResponse{Status: "down", Error: "Dump unavailable"})
 		return

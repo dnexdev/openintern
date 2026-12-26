@@ -29,7 +29,9 @@ func newServer(t *testing.T, dump string, now time.Time, opts board.Options) *ht
 	t.Helper()
 	opts.DumpSource = dump
 	opts.HealthSource = dump + ".missing-health.json"
-	opts.KillSwitchSource = dump + ".missing-kill-switch.json"
+	// No kill switch, as in production today. A configured one that cannot
+	// be read would withhold every listing.
+	t.Setenv("OPENINTERN_KILL_SWITCH_URL", "")
 	opts.Now = func() time.Time { return now }
 	store := board.NewStore(opts)
 	mux := http.NewServeMux()
