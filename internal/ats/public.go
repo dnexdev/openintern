@@ -430,7 +430,7 @@ func fetchWorkday(ctx context.Context, token string) ([]model.NormalizedJob, err
 	var postings []any
 	var err error
 	if wholeWorkdayBoard(ctx) {
-		postings, err = workdayPages(ctx, board, "", nil)
+		postings, _, err = workdayPages(ctx, board, "", nil)
 	} else {
 		postings, err = workdayInternships(ctx, board)
 	}

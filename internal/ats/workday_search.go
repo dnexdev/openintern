@@ -18,13 +18,23 @@ import (
 // What the search was seen to do (live boards, December 2026):
 //   - Every word of searchText has to match, so the kinds of title are asked
 //     for one at a time.
-//   - A word also matches inside job descriptions, so most results of
-//     "intern" are ordinary jobs. The postings with the word in their title
-//     came first.
+//   - A word also matches inside job descriptions, so most results of a
+//     search are ordinary jobs.
+//   - "intern" put the titles with the word first, on both boards asked:
+//     20 of the first 20 on one; on the other its 3 intern titles, then
+//     ordinary jobs to the end of the second page. It finds "Internship".
+//   - "co-op" does not. One board returned nearly all its postings, 23, in
+//     what looks like date order, its two co-op titles 7th and 13th. The
+//     other returned 162 with no co-op title on the first page.
 //   - "coop" does not find "Co-Op", so both spellings are asked for.
-//   - A requisition number finds its posting.
-//   - Only the first page of an answer is sure to carry the total; later
-//     pages of many boards say 0.
+//   - "apprentice" returned nothing on the one board asked, so nothing is
+//     known of how its results are ordered.
+//   - A requisition number finds its posting (two boards).
+//   - Only the first page of an answer is sure to carry the total; the
+//     second page of one board said 0 and still held 20 postings.
+//
+// So "intern" is read until a full page has no intern title, and the other
+// searches are read to their end, up to workdayMaxUnrankedPages.
 //
 // So the results are not the board, and a posting missing from them is not
 // known to be closed. Every stored posting the searches did not return is
@@ -43,7 +53,16 @@ const (
 	workdayPageSize = 20
 	// workdayMaxSearchPages is the most pages one search is read to.
 	workdayMaxSearchPages = 25
+	// workdayMaxUnrankedPages is the most pages read of a search whose
+	// results are in no known order, so that no page says what the next
+	// holds. The longest such answer seen was 162 results, nine pages.
+	// Titles past it are not found; the log says when that happens.
+	workdayMaxUnrankedPages = 10
 )
+
+// workdayRankedSearch is the one search seen to put its titles first, and
+// what such a title contains.
+const workdayRankedSearch = "intern"
 
 type wholeWorkdayBoardKey struct{}
 
@@ -60,8 +79,9 @@ func wholeWorkdayBoard(ctx context.Context) bool {
 }
 
 // workdayPages reads the results of one search ("" lists the board) page by
-// page. more, when set, is asked after every full page whether to read on.
-func workdayPages(ctx context.Context, board WorkdayBoard, search string, more func(page []any) bool) ([]any, error) {
+// page, and returns them with the total the board gave. more, when set, is
+// asked after every full page whether to read on.
+func workdayPages(ctx context.Context, board WorkdayBoard, search string, more func(page []any) bool) ([]any, int, error) {
 	listURL := WorkdayJobsURL(board)
 	var postings []any
 	total := -1
@@ -69,7 +89,7 @@ func workdayPages(ctx context.Context, board WorkdayBoard, search string, more f
 		page, err := workdayJSON(ctx, listURL, fetch.Options{Method: "POST",
 			Body: string(jsjson.Marshal(jsObject("appliedFacets", jsObject(), "limit", workdayPageSize, "offset", offset, "searchText", search)))})
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		batch := array(get(page, "jobPostings"))
 		// The first total that is not 0 is kept: later pages of many boards
@@ -85,7 +105,7 @@ func workdayPages(ctx context.Context, board WorkdayBoard, search string, more f
 			break
 		}
 	}
-	return postings, nil
+	return postings, max(total, 0), nil
 }
 
 func workdayTitle(posting any) string { return textOr(get(posting, "title"), "Untitled") }
@@ -115,16 +135,23 @@ func workdayInternships(ctx context.Context, board WorkdayBoard) ([]any, error) 
 		}
 	}
 	for _, term := range workdaySearchTerms {
-		pages := 0
-		results, err := workdayPages(ctx, board, term, func(page []any) bool {
-			if pages++; pages >= workdayMaxSearchPages {
-				gate.logf("%s: search %q stopped after %d pages", host, term, pages)
+		pages, capped := 0, false
+		results, total, err := workdayPages(ctx, board, term, func(page []any) bool {
+			pages++
+			if term != workdayRankedSearch {
+				capped = pages >= workdayMaxUnrankedPages
+				return !capped
+			}
+			if capped = pages >= workdayMaxSearchPages; capped {
 				return false
 			}
-			// Titles with the word come first. A page without one means
-			// the rest matched in their descriptions only.
+			// Intern titles come first, so a page without one means the
+			// rest matched in their descriptions only. Another kind of
+			// title on the page says nothing: it is there by its
+			// description too.
 			for _, p := range page {
-				if classify.HasInternshipWord(workdayTitle(p)) {
+				title := workdayTitle(p)
+				if classify.HasInternshipWord(title) && strings.Contains(strings.ToLower(title), workdayRankedSearch) {
 					return true
 				}
 			}
@@ -132,6 +159,9 @@ func workdayInternships(ctx context.Context, board WorkdayBoard) ([]any, error) 
 		})
 		if err != nil {
 			return nil, err
+		}
+		if capped && total > len(results) {
+			gate.logf("%s: search %q stopped after %d of %d results", host, term, len(results), total)
 		}
 		for _, p := range results {
 			if path := workdayPath(p); path != "" && listed[path] == nil {

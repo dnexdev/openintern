@@ -54,6 +54,9 @@ type wdBoard struct {
 	repeatsTotal bool
 	// deaf makes the named searches find nothing, whatever the board holds.
 	deaf func(search string) bool
+	// rank, when set, orders the results of a search; it gets them in board
+	// order. Live boards do not all put matching titles first.
+	rank func(search string, found []wdPosting) []wdPosting
 	// noList answers the named searches with status 200 and a body that has
 	// no jobPostings list.
 	noList func(search string) bool
@@ -78,7 +81,7 @@ func (b *wdBoard) search(text string) []wdPosting {
 	if b.deaf != nil && b.deaf(text) {
 		return nil
 	}
-	var inTitle, elsewhere []wdPosting
+	var inTitle, elsewhere, inOrder []wdPosting
 	for _, p := range b.postings {
 		title, rest := wdWords(p.title), append(wdWords(p.body), strings.ToLower(p.req))
 		all, titleOnly := true, true
@@ -91,12 +94,18 @@ func (b *wdBoard) search(text string) []wdPosting {
 				all = false
 			}
 		}
+		if all {
+			inOrder = append(inOrder, p)
+		}
 		switch {
 		case all && titleOnly:
 			inTitle = append(inTitle, p)
 		case all:
 			elsewhere = append(elsewhere, p)
 		}
+	}
+	if b.rank != nil {
+		return b.rank(text, inOrder)
 	}
 	return append(inTitle, elsewhere...)
 }
@@ -651,6 +660,23 @@ func wdShapes() map[string]*wdBoard {
 		"2 internships in 25 postings":    wdWith(25, map[int]wdPosting{3: intern(1), 12: intern(2)}),
 		"35 internships in 1500 postings": wdWith(1500, big),
 	}
+	// The two live answers to "co-op". A small board whose every posting
+	// mentions co-op, in board order, two co-op titles among them.
+	small := wdMentioning(23)
+	small[6] = wdPosting{title: "Data Science Co-op", req: "JR70001", body: "A co-op term."}
+	small[12] = wdPosting{title: "Software Engineer Co-op", req: "JR70002", body: "A co-op term."}
+	shapes["2 co-ops in 23 postings that all say co-op"] = &wdBoard{postings: small,
+		rank: func(_ string, found []wdPosting) []wdPosting { return found }}
+	// And a board where 162 of 400 postings mention co-op, three of them
+	// intern titles, none a co-op title.
+	large := wdOrdinary(400)
+	for i := range 162 {
+		large[2*i].body = "Intern and co-op program."
+	}
+	for i := range 3 {
+		large[100+2*i].title = fmt.Sprintf("Software Engineering Intern %d", i)
+	}
+	shapes["3 internships, 162 of 400 postings say co-op"] = &wdBoard{postings: large}
 	shapes["35 internships in 1500 postings"].repeatsTotal = true
 	shapes["2 internships in 25 postings"].repeatsTotal = true
 	return shapes
@@ -666,6 +692,10 @@ func TestWorkdayRequestsPerBoard(t *testing.T) {
 		"3 internships in 400 postings":   {5, 3},
 		"2 internships in 25 postings":    {4, 2},
 		"35 internships in 1500 postings": {6, 35},
+		// One page of "intern", two of "co-op", one each of the others.
+		"2 co-ops in 23 postings that all say co-op": {5, 2},
+		// Two pages of "intern", nine of "co-op", one each of the others.
+		"3 internships, 162 of 400 postings say co-op": {13, 3},
 	} {
 		board := wdShapes()[name]
 		ctx, _ := wdCtx(board)
@@ -679,5 +709,126 @@ func TestWorkdayRequestsPerBoard(t *testing.T) {
 			t.Errorf("%s: %d list and %d detail requests for %d internships, want %d list requests and %d internships",
 				name, lists, details, len(jobs), want.lists, want.found)
 		}
+	}
+}
+
+// wdMentioning is n ordinary postings whose descriptions all mention co-op
+// and intern programs, as boilerplate does on live boards.
+func wdMentioning(n int) []wdPosting {
+	out := wdOrdinary(n)
+	for i := range out {
+		out[i].body = "We run co-op and internal mobility programs."
+	}
+	return out
+}
+
+func pagesOf(b *wdBoard, search string) (n int) {
+	for _, r := range b.requests {
+		if strings.HasPrefix(r, search+" ") {
+			n++
+		}
+	}
+	return n
+}
+
+// Live answers to "co-op" (December 2026) do not put co-op titles first.
+// One board returned its 23 postings in what looks like date order, the two
+// co-op titles 7th and 13th. So a page of "co-op" results without a co-op
+// title says nothing about the pages after it, and the search is read to
+// its end.
+func TestWorkdayCoopSearchIsReadToItsEnd(t *testing.T) {
+	coop := func(i int) wdPosting {
+		return wdPosting{title: fmt.Sprintf("Software Engineering Co-Op %d", i), req: fmt.Sprintf("JR9%04d", i), body: "A co-op term."}
+	}
+	inBoardOrder := func(_ string, found []wdPosting) []wdPosting { return found }
+
+	t.Run("co-op titles anywhere in the results", func(t *testing.T) {
+		postings := wdMentioning(70)
+		postings[6], postings[12], postings[55] = coop(1), coop(2), coop(3)
+		board := &wdBoard{postings: postings, rank: inBoardOrder}
+		ctx, _ := wdCtx(board)
+		jobs, err := Fetch(ctx, "workday", wdToken)
+		if err != nil || len(jobs) != 3 {
+			t.Fatalf("%q, %v; want the three co-ops, the third behind a full page without one", titles(jobs), err)
+		}
+	})
+
+	t.Run("the first co-op title behind a full page without one", func(t *testing.T) {
+		postings := wdMentioning(70)
+		postings[25] = coop(1)
+		board := &wdBoard{postings: postings, rank: inBoardOrder}
+		ctx, _ := wdCtx(board)
+		jobs, err := Fetch(ctx, "workday", wdToken)
+		if err != nil || len(jobs) != 1 {
+			t.Fatalf("%q, %v; want the co-op on the second page", titles(jobs), err)
+		}
+	})
+
+	// The other live answer: 162 results, the board's three intern titles
+	// first (their descriptions say co-op), then ordinary jobs. An intern
+	// title there is no sign of where a co-op title would be.
+	t.Run("intern titles first, a co-op title far behind", func(t *testing.T) {
+		postings := wdMentioning(162)
+		for i := range 3 {
+			postings[40+i] = wdPosting{title: fmt.Sprintf("Software Engineering Intern %d", i), req: fmt.Sprintf("JR8%04d", i), body: "Intern and co-op program."}
+		}
+		postings[130] = coop(1)
+		board := &wdBoard{postings: postings, rank: func(_ string, found []wdPosting) []wdPosting {
+			var first, rest []wdPosting
+			for _, p := range found {
+				if strings.Contains(p.title, "Intern ") {
+					first = append(first, p)
+				} else {
+					rest = append(rest, p)
+				}
+			}
+			return append(first, rest...)
+		}}
+		ctx, _ := wdCtx(board)
+		jobs, err := Fetch(ctx, "workday", wdToken)
+		if err != nil || len(jobs) != 4 {
+			t.Fatalf("%q, %v; want the three interns and the co-op", titles(jobs), err)
+		}
+		// 162 results are nine pages. "intern" still stops at its first
+		// page without an intern title.
+		if co, in := pagesOf(board, "co-op"), pagesOf(board, "intern"); co != 9 || in != 2 {
+			t.Fatalf("%d pages of co-op and %d of intern, want 9 and 2: %v", co, in, board.requests)
+		}
+	})
+
+	t.Run("no more than the cap, and the log says so", func(t *testing.T) {
+		postings := wdMentioning(400)
+		postings[150], postings[300] = coop(1), coop(2)
+		board := &wdBoard{postings: postings, rank: inBoardOrder}
+		ctx, g := wdCtx(board)
+		var logged []string
+		g.logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+		jobs, err := Fetch(ctx, "workday", wdToken)
+		if err != nil || len(jobs) != 1 {
+			t.Fatalf("%q, %v; want the co-op within the first %d results only", titles(jobs), err, 200)
+		}
+		if n := pagesOf(board, "co-op"); n != 10 {
+			t.Fatalf("%d pages of co-op, want %d", n, 10)
+		}
+		if len(logged) != 1 || !strings.Contains(logged[0], `"co-op"`) || !strings.Contains(logged[0], "400") {
+			t.Fatalf("log %q, want one line naming the search and its total", logged)
+		}
+	})
+}
+
+// A page of "intern" results is judged by intern titles only: a co-op title
+// among description matches does not keep the search going.
+func TestWorkdayInternSearchStopsOnItsOwnTitles(t *testing.T) {
+	postings := wdOrdinary(120) // every third says "internal"
+	postings[0] = wdPosting{title: "Software Engineering Intern", req: "JR90001"}
+	postings[90] = wdPosting{title: "Firmware Co-Op", req: "JR90002", body: "internal tools"}
+	board := &wdBoard{postings: postings}
+	ctx, _ := wdCtx(board)
+	jobs, err := Fetch(ctx, "workday", wdToken)
+	if err != nil || len(jobs) != 2 {
+		t.Fatalf("%q, %v", titles(jobs), err)
+	}
+	if n := pagesOf(board, "intern"); n != 2 {
+		t.Fatalf("%d pages of intern, want 2: %v", n, board.requests)
 	}
 }

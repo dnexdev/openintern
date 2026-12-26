@@ -125,8 +125,11 @@ Workday. The run log has a `[workday]` line for every refusal and wait.
 
 A Workday board is read through its own search, one request per kind of
 title (`intern`, `co-op`, `coop`, `apprentice`), because a board holds
-hundreds of postings and few are internships. A title that only says "year
-at <company>" has no word to search for and is not found. Since the results
+hundreds of postings and few are internships. `intern` returns its titles
+first and is read until a page has none. The others return theirs in no
+such order and are read to the end, ten pages at most; the run log says
+when a search was cut there. A title that only says "year at <company>" has
+no word to search for and is not found. Since the results
 are not the whole board, a stored job missing from them is retired only
 after the board was asked for that posting by its requisition number and did
 not return it (`internal/ats/workday_search.go`).
