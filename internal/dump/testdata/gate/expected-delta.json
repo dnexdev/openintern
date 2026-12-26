@@ -1,0 +1,10 @@
+{
+  "_doc": "Approvals as they stood on the day results.json was recorded (2026-11-25). Only \"total\" was asked for and approved; the test reads this file, not data/expected-delta.json.",
+  "approvals": [
+    {
+      "scope": "total",
+      "until": "2026-12-31",
+      "reason": "S10: listings now come down when their term starts, so Fall 2026 roles drop at once."
+    }
+  ]
+}

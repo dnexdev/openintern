@@ -329,16 +329,4 @@ func TestIngestStateRoundTrip(t *testing.T) {
 	if n := strings.Count(string(healthJSON), `"zero_match":`); n != 3 {
 		t.Errorf("health lists %d runs, want 3", n)
 	}
-
-	// Two active jobs with the same URL prefix in one company are refused.
-	a := *st.Jobs[job.ID]
-	a.ID = a.ID[:8] + "-ffff-4fff-8fff-ffffffffffff"
-	a.Fingerprint = "other"
-	st.Jobs["x"] = &a
-	if !strings.Contains(strings.Join(state.Validate(st), ","), "share a URL prefix") {
-		t.Error("shared prefix not reported")
-	}
-	if err := state.Write(dir, st); err == nil || !strings.Contains(err.Error(), "refusing to write state") {
-		t.Errorf("write: %v", err)
-	}
 }

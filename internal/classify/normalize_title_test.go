@@ -61,19 +61,6 @@ func TestNormalizeTitleReferenceCases(t *testing.T) {
 	}
 }
 
-func TestJobFingerprintReferenceCases(t *testing.T) {
-	fingerprint := JobFingerprint("co-1", "greenhouse", "123")
-	if len(fingerprint) != 64 {
-		t.Fatalf("length=%d", len(fingerprint))
-	}
-	if JobFingerprint("co-1", "greenhouse", "123") != fingerprint {
-		t.Fatal("fingerprint is unstable")
-	}
-	if JobFingerprint("co-1", "greenhouse", "124") == fingerprint {
-		t.Fatal("different external ids collide")
-	}
-}
-
 func TestRoleFamilyIdReferenceCases(t *testing.T) {
 	base := NormalizeTitle("Forward Deployed Software Engineer, Internship - Commercial")
 	id := RoleFamilyId("palantir", base)

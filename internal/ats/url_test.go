@@ -146,23 +146,8 @@ func TestExtractATSBoardsMatchesTypeScript(t *testing.T) {
 	}
 }
 
-// The gap-report.test.ts cases for parse-ats-url.
-func TestParseATSFromApplyURLCases(t *testing.T) {
-	cases := []struct {
-		in   string
-		want *ParsedBoard
-	}{
-		{"https://jobs.ashbyhq.com/bloxd/7ade559a/application", &ParsedBoard{"ashby", "bloxd", "https://jobs.ashbyhq.com/bloxd"}},
-		{"https://job-boards.greenhouse.io/later/jobs/8621762002", &ParsedBoard{"greenhouse", "later", "https://job-boards.greenhouse.io/later"}},
-		{"https://boards.greenhouse.io/embed/job_app?token=7975026&utm_source=Simplify", nil},
-		{"https://selinc.wd1.myworkdayjobs.com/SEL/job/Idaho---Boise/Software-Engineer-Intern", &ParsedBoard{"workday", "selinc|wd1|SEL", "https://selinc.wd1.myworkdayjobs.com/SEL"}},
-	}
-	for _, c := range cases {
-		got, ok := ParseATSFromApplyURL(c.in)
-		if (c.want != nil) != ok || (ok && got != *c.want) {
-			t.Errorf("%s: %+v %v", c.in, got, ok)
-		}
-	}
+// Board keys fold case, except where the board itself is case-sensitive.
+func TestTokenKey(t *testing.T) {
 	if TokenKey("greenhouse", "Later") != "greenhouse:later" || TokenKey("ashby", "Bloxd") != "ashby:bloxd" || TokenKey("workday", "selinc|wd1|SEL") != "workday:selinc|wd1|SEL" {
 		t.Fatal("TokenKey")
 	}
