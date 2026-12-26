@@ -8,6 +8,7 @@
 
   <details class="filters" id="filters-panel" open>
     <summary class="btn"><span id="filters-summary" data-sync>Filters{{if .ActiveCount}} ({{.ActiveCount}}){{end}}</span></summary>
+    <script>if(window.matchMedia&&matchMedia("(max-width: 759px)").matches)document.getElementById("filters-panel").open=false</script>
     <form class="filter-form" id="filters" action="/jobs" method="get" role="search" aria-label="Filter internships">
       <div class="field">
         <label for="job-search">Search titles</label>
@@ -48,7 +49,7 @@
   <section class="results" id="results" aria-labelledby="results-count" data-sync>
     <div class="results-bar">
       <p id="results-count" class="results-count" aria-live="polite">{{if not .Error}}<strong>{{num .Total}}</strong> {{plural .Total "role" "roles"}}{{if .HasFilters}} matching filters{{end}}{{end}}<span data-hidden-note></span></p>
-      <label class="choice hide-applied" hidden><input type="checkbox" data-hide-applied> Hide applied</label>
+      <label class="choice hide-applied" hidden><input type="checkbox" data-hide-applied> Hide applied</label><script>(function(l){l.hidden=false;l.style.visibility="hidden"})(document.currentScript.previousElementSibling)</script>
       <label class="sort">Sort
         <select class="input" name="sort" form="filters" aria-label="Sort jobs">
           {{range .Sort}}<option value="{{.Value}}"{{if .Checked}} selected{{end}}>{{.Label}}</option>{{end}}

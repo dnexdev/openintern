@@ -107,8 +107,12 @@
     });
     var toggle = document.querySelector("[data-hide-applied]");
     if (toggle) {
+      // The page's inline script keeps the label's place while this file is
+      // still loading, so showing it moves nothing.
+      var label = toggle.closest("label");
       toggle.checked = hide;
-      toggle.closest("label").hidden = false;
+      label.hidden = false;
+      label.style.visibility = "";
     }
     var note = document.querySelector("[data-hidden-note]");
     if (note) note.textContent = hide && shown !== total ? ", showing " + shown + " of " + total + " on this page" : "";
@@ -252,10 +256,6 @@
       syncFormFromURL();
       load(window.location.pathname + window.location.search, false);
     });
-
-    // On a phone the filters start folded so the listings come first.
-    var panel = document.getElementById("filters-panel");
-    if (panel && window.matchMedia("(max-width: 759px)").matches) panel.open = false;
   }
 
   document.addEventListener("change", function (event) {
