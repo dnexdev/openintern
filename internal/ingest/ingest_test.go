@@ -98,12 +98,37 @@ func TestAutoDisableState(t *testing.T) {
 		}
 		return out
 	}
+	// with gives runs, newest first, one a day from yesterday: "x" failed,
+	// "t" throttled, "." ok.
+	with := func(pattern string) []HistoryRun {
+		notFound, throttled := "not-found: HTTP 404 for https://example.com/throttled: x", "throttled: HTTP 429 for https://example.com"
+		var out []HistoryRun
+		for i, c := range pattern {
+			r := HistoryRun{Status: "error", RanAt: now.Add(-time.Duration(1+i) * day)}
+			switch c {
+			case 'x':
+				r.Error = &notFound
+			case 't':
+				r.Error = &throttled
+			case '.':
+				r.Status = "ok"
+			}
+			out = append(out, r)
+		}
+		return out
+	}
 	cases := []struct {
 		name   string
 		runs   []HistoryRun
 		exempt bool
 		want   AutoDisable
 	}{
+		{"throttled runs do not count", with("tttttttttttttt"), false, Enabled},
+		{"six failures and throttled runs", with("txxtxxtxxt"), false, Enabled},
+		{"throttled runs do not end a row of failures", with("txxtxxtxxtx"), false, Disabled},
+		{"a success behind throttled runs ends it", with("ttt.xxxxxxx"), false, Enabled},
+		{"a success after seven failures is not reached", with("xxxxxxx."), false, Disabled},
+		{"a throttled recheck waits another week", append([]HistoryRun{with("t")[0]}, fails(ConsecutiveFailureLimit, 8)...), false, Disabled},
 		{"below the limit", fails(ConsecutiveFailureLimit-1, 1), false, Enabled},
 		{"at the limit", fails(ConsecutiveFailureLimit, 1), false, Disabled},
 		{"tier-1 is exempt", fails(ConsecutiveFailureLimit, 1), true, Enabled},
@@ -114,6 +139,53 @@ func TestAutoDisableState(t *testing.T) {
 		if got := AutoDisableState(c.runs, c.exempt, now); got != c.want {
 			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
 		}
+	}
+}
+
+// A board that answers 429 every day is asked every day, is never reported
+// as disabled, and is read again on the first day it answers. The same
+// board failing for another reason is switched off.
+func TestThrottledCompanyIsNotAutoDisabled(t *testing.T) {
+	t0 := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	for kind, disabled := range map[fetch.FailureKind]bool{fetch.KindThrottled: false, fetch.KindNotFound: true} {
+		t.Run(string(kind), func(t *testing.T) {
+			asked, failing := 0, false
+			ok := switchFetcher(map[string]int{}, map[string]bool{})
+			fetcher := func(ctx context.Context, ats, token string) ([]model.NormalizedJob, error) {
+				if token == "alpha" {
+					if asked++; failing {
+						return nil, fetch.NewFailure(kind, "HTTP for https://example.com", 0)
+					}
+				}
+				return ok(ctx, ats, token)
+			}
+			reg, st := switchRegistry(t, true), state.New()
+			reported := 0
+			day := func(i int) Summary {
+				sum, err := Run(context.Background(), st, Options{Fetch: fetcher, Now: t0.Add(time.Duration(i) * 24 * time.Hour), Registry: reg})
+				if err != nil {
+					t.Fatal(err)
+				}
+				reported += len(sum.AutoDisabled)
+				return sum
+			}
+			day(0)
+			failing = true
+			const days = ConsecutiveFailureLimit + 3
+			for i := 1; i <= days; i++ {
+				day(i)
+			}
+			failing = false
+			last := day(days + 1)
+			wantAsked, wantReported := days+2, 0
+			if disabled {
+				wantAsked, wantReported = 1+ConsecutiveFailureLimit, 1
+			}
+			if asked != wantAsked || reported != wantReported || (len(last.AutoDisabledSkipped) == 1) != disabled {
+				t.Errorf("asked %d times, reported %d times, skipped on the last day %v; want %d, %d and skipped=%v",
+					asked, reported, last.AutoDisabledSkipped, wantAsked, wantReported, disabled)
+			}
+		})
 	}
 }
 

@@ -30,7 +30,7 @@ import (
 )
 
 // ConsecutiveFailureLimit is how many daily runs in a row must fail before
-// a company is auto-disabled.
+// a company is auto-disabled. Throttled runs are not counted.
 const ConsecutiveFailureLimit = 7
 
 // DisabledRecheckDays: an auto-disabled company is retried once this many
@@ -87,19 +87,39 @@ const (
 // sync can't silently undo it. A company is disabled when its last
 // ConsecutiveFailureLimit runs all failed, unless it is exempt (tier-1,
 // manual captures). It is still fetched once every DisabledRecheckDays.
+//
+// A throttled run is passed over: it neither counts as a failure nor ends a
+// row of them. A 429 says the site is limiting requests, not that the board
+// token is wrong, and a person told to fix the token would find nothing.
 func AutoDisableState(recent []HistoryRun, exempt bool, now time.Time) AutoDisable {
-	if exempt || len(recent) < ConsecutiveFailureLimit {
+	if exempt {
 		return Enabled
 	}
-	for _, r := range recent[:ConsecutiveFailureLimit] {
+	failed := 0
+	for _, r := range recent {
+		if throttledRun(r) {
+			continue
+		}
 		if r.Status != "error" {
 			return Enabled
 		}
+		if failed++; failed == ConsecutiveFailureLimit {
+			break
+		}
+	}
+	if failed < ConsecutiveFailureLimit {
+		return Enabled
 	}
 	if now.UnixMilli()-recent[0].RanAt.UnixMilli() >= DisabledRecheckDays*proven.DayMS {
 		return Recheck
 	}
 	return Disabled
+}
+
+// throttledRun reports whether a run failed because the site answered 429.
+// Its error is the text of a fetch.Failure, which starts with the kind.
+func throttledRun(r HistoryRun) bool {
+	return r.Status == "error" && r.Error != nil && strings.HasPrefix(*r.Error, string(fetch.KindThrottled)+": ")
 }
 
 // ShouldSkipLastSeenSweep is shouldSkipLastSeenSweep. The last-seen sweep
@@ -499,7 +519,7 @@ func Run(ctx context.Context, st *state.State, opts Options) (Summary, error) {
 				sum.Failures = append(sum.Failures, Failure{company.Slug, message})
 				sum.Funnel = append(sum.Funnel, CompanyFunnel{Slug: company.Slug})
 				ex := exempt(company)
-				withThis := append([]HistoryRun{{Status: "error", RanAt: now}}, prior...)
+				withThis := append([]HistoryRun{{Status: "error", Error: &message, RanAt: now}}, prior...)
 				if AutoDisableState(prior, ex, now) == Enabled && AutoDisableState(withThis, ex, now) == Disabled {
 					sum.AutoDisabled = append(sum.AutoDisabled, company.Slug)
 				}
