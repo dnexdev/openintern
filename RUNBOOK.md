@@ -64,15 +64,22 @@ Entries that must outlive the kill switch go in the delist list,
 ## Phishing or scam listing
 
 1. Hide it. With the kill switch connected: add the job id, and the company
-   or apply host if more than one listing is affected. Without it: delist the
-   job (above); for a whole company, set it `active: false` (step 2).
+   or apply host if more than one listing is affected. Without it: delist
+   every listing of the company (above, one line each in the same pull
+   request; gone about 2 minutes after the merge). If there are too many to
+   list, set `OPENINTERN_MAINTENANCE=1` until step 2 has taken effect.
+   `active: false` stops the source; it does not hide anything now.
 2. Check how the link got in: the company's entry in `data/companies/*.yaml`
    (who added the board token, was the employer verified?) and its rows in
    `data/apply-hosts.tsv`. Most apply hosts are derived from the entry's
    `ats` and `board_token`, so deleting a row from the table does not block
    them. To stop the source, set the entry `active: false` or remove it: the
-   next daily run retires every job of that company. Delete the table row as
-   well if the host was added by hand.
+   next Ingest run retires every job of that company, the Dump run after it
+   drops them, and the site loads a new dump within the hour. Left alone that
+   can take a day. To shorten it: Actions → Ingest → Run workflow (about half
+   an hour; Dump follows by itself), then Redeploy on Vercel so the site
+   loads the new dump at once. Delete the table row as well if the host was
+   added by hand.
 3. Delist the job ids (above) so they stay down in the next dump and for
    mirrors (`denylist.json`).
 4. If a published dump already carries the listing, delete the dated
@@ -129,8 +136,12 @@ Act only on requests from the company's own domain (see DATA.md).
 
 1. One listing: delist the job (see "Delisting a job"). The whole company:
    set it `active: false` in its `data/companies/*.yaml` entry, or remove the
-   entry; the next daily run retires all its jobs and the dump after it drops
-   them. If that moves the dump's total by more than 10%, the dump gate holds
+   entry. This is not immediate: the next Ingest run retires all its jobs,
+   the Dump run after it drops them, and the site loads a new dump within the
+   hour, so left alone the listings can stay up for a day. To shorten it:
+   Actions → Ingest → Run workflow (about half an hour; Dump follows by
+   itself), then Redeploy on Vercel. To hide them sooner than that, delist
+   the listings as well. If that moves the dump's total by more than 10%, the dump gate holds
    the release until the change is approved in `data/expected-delta.json`.
    With the kill switch connected, use it first for the minutes in between.
 2. Delete dated snapshots that carry it
@@ -146,7 +157,9 @@ above does nothing.
 1. Create a repository for the file (the table calls it `openintern-ops`) and
    add `killswitch.json` with the contents of `docs/killswitch.example.json`.
    The site fetches it without credentials, so the raw URL must be readable
-   without signing in.
+   without signing in. That makes the file public: anyone can read which
+   jobs, companies and hosts are hidden, and the maintenance message. Put
+   nothing in it that should stay private.
 2. Open the raw URL in a browser and check it shows the file:
    `https://raw.githubusercontent.com/<owner>/openintern-ops/main/killswitch.json`.
 3. Vercel → Settings → Environment Variables: set
