@@ -391,7 +391,8 @@ func TestAssetsAndIcons(t *testing.T) {
 }
 
 // TestRealDump renders every board page and a sample of job pages over the
-// cached public dump, when it is present (see PLAN.md).
+// cached public dump, when it is present (an untracked copy of the
+// 2026-11-13 dump, 1,434 jobs).
 func TestRealDump(t *testing.T) {
 	const dump = "../../.cache/dump/jobs.json"
 	if _, err := os.Stat(dump); err != nil {

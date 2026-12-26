@@ -50,6 +50,23 @@ What stays in TypeScript: anything that uses regexes or Unicode classes
 (classifier text matching, title normalization, HTML stripping, ATS URL parsing,
 `slugifyTitle`). Bend strings have no regex support.
 
+## Why the vectors come from a Bend program
+
+`proofs build` writes a throwaway Bend program that calls each def once and
+prints the result, and runs it with the same pinned `bend` that checks the
+proofs (how: `internal/proofgate/vectors.go`). The other option was to compile
+the model to JavaScript (`bend -o`) and run a generator with Node. The Bend
+program won:
+
+- every value in `vectors.json` comes straight from bend running the checked
+  source. A compiled file and a JavaScript wrapper would be two more things
+  that nothing checks;
+- the proofs job already installs bend, and `bend file.bend` runs on its own
+  runtime, so the job needs no Node and no C compiler.
+
+The program sits next to a temporary copy of `packages/proven/bend`, never
+inside the guarded proof tree, which may not hold a `main` or IO.
+
 ## Commands
 
 ```bash

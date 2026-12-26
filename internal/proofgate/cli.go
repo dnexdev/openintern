@@ -27,7 +27,7 @@ modes:
   mutants  every row of packages/proven/mutants.tsv must make the proofs
            fail, and its Go equivalent must make go test ./internal/proven fail
   hook laws|post|stop
-           Claude Code hooks (JSON on stdin; see docs/go-rewrite/status/infra.md)
+           Claude Code hooks (JSON on stdin; see docs/PROOFS.md)
 
 bend comes from $BEND_BIN, ~/.bend/bin/bend or PATH, and runs with telemetry
 and crash reports off. BEND_VERDICT=1 adds --verdict to the proof check.

@@ -23,8 +23,7 @@ var (
 
 // clientAllowed lists packages that may build their own client because they
 // never talk to a job board. internal/board reads OpenIntern's own published
-// dump, health snapshot and kill switch (see docs/go-rewrite/status/sources.md,
-// Requests).
+// dump, health snapshot and kill switch.
 var clientAllowed = []string{"internal/board/"}
 
 // legacyAllowed is the one file that may call the PENDING OWNER DECISION
