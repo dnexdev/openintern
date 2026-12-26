@@ -300,3 +300,106 @@ func TestWorkdayAsksOncePerPosting(t *testing.T) {
 		t.Fatalf("asked %d times: %v", n, board.requests)
 	}
 }
+
+// edit changes one posting of the board in place.
+func (w *wdWorld) edit(was wdPosting, change func(*wdPosting)) {
+	w.t.Helper()
+	for i, p := range w.board.postings {
+		if p == was {
+			change(&w.board.postings[i])
+			return
+		}
+	}
+	w.t.Fatalf("no posting %q", was.title)
+}
+
+func (w *wdWorld) jobsWithReq(req string) (out []*state.Job) {
+	for _, j := range w.st.Jobs {
+		if strings.Contains(j.ApplyURL, "_"+req) {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
+// An employer edits a posting's title or its location. Both are part of
+// the posting's path, so the stored link no longer matches any posting, but
+// the requisition is the same and still listed. The job stays active, takes
+// the new link, and there is one record of it. The title searches are made
+// to miss the edited posting, so only the requisition request finds it.
+func TestWorkdayEditedPostingIsTheSameJob(t *testing.T) {
+	for name, change := range map[string]func(*wdPosting){
+		"title":    func(p *wdPosting) { p.title = "Platform Engineering Intern" },
+		"location": func(p *wdPosting) { p.place = "Remote" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWdWorld(t)
+			w.grow(470)
+			before := wdApplyURL(wdInternA)
+			w.edit(wdInternA, change)
+			w.board.deaf = func(search string) bool { return slices.Contains(workdaySearchTerms, search) }
+			for run := 1; run <= 3; run++ {
+				sum := w.run(false)
+				jobs := w.jobsWithReq(wdInternA.req)
+				if sum.JobsDeactivated != 0 || len(sum.Failures) != 0 || len(jobs) != 1 {
+					t.Fatalf("run %d: retired %d, failures %v, %d records of the posting; want one record and nothing retired", run, sum.JobsDeactivated, sum.Failures, len(jobs))
+				}
+				if j := jobs[0]; !j.IsActive || j.ApplyURL == before || !strings.HasPrefix(j.LastSeenAt, w.day.Add(-24*time.Hour).Format("2006-01-02")) {
+					t.Fatalf("run %d: active %v, link %s, last seen %s; want the job active, seen today, with its new link", run, j.IsActive, j.ApplyURL, j.LastSeenAt)
+				}
+				if len(w.active()) != 4 {
+					t.Fatalf("run %d: active %q", run, w.active())
+				}
+			}
+		})
+	}
+}
+
+// A requisition posted twice ("..._JR90004" and "..._JR90004-1"): the second
+// posting closes and the first stays open. Only the second is retired.
+func TestWorkdayClosedCopyOfAnOpenRequisition(t *testing.T) {
+	w := newWdWorld(t)
+	second := wdPosting{title: "Data Engineering Intern", req: wdInternD.req, copy: "-1", place: "Remote"}
+	w.board.postings = append([]wdPosting{second}, w.board.postings...)
+	w.run(true)
+	if len(w.jobsWithReq(wdInternD.req)) != 2 || len(w.active()) != 5 {
+		t.Fatalf("stored %q, want both postings of the requisition", w.active())
+	}
+	w.grow(470)
+	w.remove(second)
+	sum := w.run(false)
+	if sum.JobsDeactivated != 1 || !slices.Equal(w.active(), wdAllFour) {
+		t.Fatalf("retired %d, active %q; want only the closed second posting retired", sum.JobsDeactivated, w.active())
+	}
+	for _, j := range w.jobsWithReq(wdInternD.req) {
+		if j.IsActive == strings.HasSuffix(j.ApplyURL, "-1") {
+			t.Fatalf("%s active=%v", j.ApplyURL, j.IsActive)
+		}
+	}
+}
+
+// The same edit when the stored record carries an id the board does not
+// give any more (records imported from an old dump do): the listed posting
+// is stored under its own id and the old record is retired in the same run.
+// One active record of the posting, before and after.
+func TestWorkdayEditedPostingWithAnOldID(t *testing.T) {
+	w := newWdWorld(t)
+	w.grow(470)
+	for _, j := range w.jobsWithReq(wdInternA.req) {
+		j.ExternalJobID, j.Fingerprint = "dump:1", "legacy-fingerprint"
+	}
+	w.edit(wdInternA, func(p *wdPosting) { p.place = "Remote" })
+	w.board.deaf = func(search string) bool { return slices.Contains(workdaySearchTerms, search) }
+	for run := 1; run <= 2; run++ {
+		w.run(false)
+		var active []*state.Job
+		for _, j := range w.jobsWithReq(wdInternA.req) {
+			if j.IsActive {
+				active = append(active, j)
+			}
+		}
+		if len(active) != 1 || !strings.Contains(active[0].ApplyURL, "/job/Remote/") || len(w.active()) != 4 {
+			t.Fatalf("run %d: %d active records of the posting, active %q; want one, with the new link", run, len(active), w.active())
+		}
+	}
+}

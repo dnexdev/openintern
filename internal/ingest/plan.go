@@ -143,10 +143,12 @@ type PlanInput struct {
 //
 //   - the adapter asked the board for that posting and the board no longer
 //     lists it (Known.Gone), or
-//   - the results hold the same apply link under another id, and that copy
-//     was judged: it is kept, so this record is the old one of a posting
-//     still listed, or the classifier rejects it. A copy whose details did
-//     not load proves neither, and the job stays.
+//   - the results hold the same posting under another id, and that copy was
+//     judged: it is kept, so this record is the old one of a posting still
+//     listed, or the classifier rejects it. A copy whose details did not
+//     load proves neither, and the job stays. The same posting is the one
+//     with this apply link, or the one the adapter found under a new link
+//     (Known.ListedAt): a title or location edit changes a Workday link.
 //
 // Otherwise nothing is known about it and no rule may retire it, the
 // empty-run rule included. The last-seen sweep still ends a job no read has
@@ -155,7 +157,11 @@ func searchLeavesAlone(known *model.KnownPostings, row ExistingJob, byURL map[st
 	if known.Gone(row.ApplyURL) {
 		return false
 	}
-	if again := byURL[row.ApplyURL]; again != nil {
+	link := row.ApplyURL
+	if now := known.ListedAt(link); now != "" {
+		link = now
+	}
+	if again := byURL[link]; again != nil {
 		return SightJob(again, matched[again.ExternalID]) == proven.JobSightingUnverified
 	}
 	return true

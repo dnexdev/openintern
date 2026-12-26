@@ -229,3 +229,45 @@ func TestRunTellsTheAdapterWhatIsStored(t *testing.T) {
 		t.Fatalf("active %v after %d retirements, want no change", got, sum.JobsDeactivated)
 	}
 }
+
+// The adapter found a stored posting under a new link (its title or its
+// location was edited). With the same id the job is updated in place. An
+// old record under another id goes once the listed copy is kept, so there
+// is neither a closed live job nor two records of it for long.
+func TestSearchedBoardPostingUnderANewLink(t *testing.T) {
+	old := searchedRow("A")
+	edited := searchedJob("A")
+	edited.ApplyURL = searchedBoard + "Platform-Intern_A"
+	known := func() *model.KnownPostings {
+		k := searchedKnown(true)
+		k.MarkListedAt(old.ApplyURL, edited.ApplyURL)
+		return k
+	}
+
+	plan := searchedPlan(known(), 0, []model.NormalizedJob{edited}, old)
+	if len(plan.RetireIDs) != 0 || len(plan.Upserts) != 1 || plan.Upserts[0].ApplyURL != edited.ApplyURL {
+		t.Fatalf("same id: retired %v, upserts %+v; want the job kept with its new link", plan.RetireIDs, plan.Upserts)
+	}
+
+	legacy := old
+	legacy.ExternalJobID, legacy.Fingerprint = "dump:1", "fp-legacy"
+	plan = searchedPlan(known(), 0, []model.NormalizedJob{edited}, legacy)
+	if !slices.Equal(plan.RetireIDs, []string{"job-A"}) || len(plan.Upserts) != 1 {
+		t.Fatalf("other id: retired %v with %d upserts; want the old record retired and the listed copy stored", plan.RetireIDs, len(plan.Upserts))
+	}
+
+	// The listed copy could not be read: the old record is all there is.
+	title := edited.Title
+	edited.Title, edited.Description = "Engineering Intern", ""
+	plan = searchedPlan(known(), 0, []model.NormalizedJob{edited}, legacy)
+	if len(plan.RetireIDs) != 0 {
+		t.Fatalf("retired %v though the listed copy's details did not load", plan.RetireIDs)
+	}
+
+	// Without the adapter's word the two links are two postings.
+	edited.Title, edited.Description = title, searchedJob("A").Description
+	plan = searchedPlan(searchedKnown(true), 0, []model.NormalizedJob{edited}, legacy)
+	if len(plan.RetireIDs) != 0 {
+		t.Fatalf("retired %v on a link nobody tied to the stored one", plan.RetireIDs)
+	}
+}

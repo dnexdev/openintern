@@ -80,12 +80,14 @@ listed / empty / expired only.
 the board's search, so the results are not the whole board and "gone" is not
 "missing from the results". Ingest hands the adapter the apply links of the
 company's active jobs (`model.KnownPostings`). The adapter asks the board
-for each one its searches did not return, by requisition number, and marks
+for each one its searches did not return, by requisition number (a result
+with the same number is the posting, whatever the rest of its path), and marks
 as gone only those the board does not return then either, and only after
 that same kind of request found a posting the board lists. In the table
 above a stored job missing from a searched board is `gone` only when it is
-marked so, or when the results hold its apply link under another id and that
-copy was judged; otherwise the run says nothing about it and no rule retires it
+marked so, or when the results hold the same posting under another id and
+that copy was judged (the same apply link, or the link the adapter found the
+requisition under after a title or location edit); otherwise the run says nothing about it and no rule retires it
 (`searchLeavesAlone` in `internal/ingest/plan.go`). A search with no
 internship title in it is an `empty` run. The last-seen sweep still ends a
 job no run has seen for 14 days.

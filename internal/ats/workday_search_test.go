@@ -25,14 +25,18 @@ type wdPosting struct {
 	body  string // description words the search also matches
 	copy  string // "-1" for a second posting of the same requisition
 	slug  string // the title the path was made from, when it has changed since
+	place string // the location in the path; Toronto when empty
 }
 
 func (p wdPosting) path() string {
-	slug := p.slug
+	slug, place := p.slug, p.place
 	if slug == "" {
 		slug = p.title
 	}
-	return "/job/Toronto/" + strings.ReplaceAll(slug, " ", "-") + "_" + p.req + p.copy
+	if place == "" {
+		place = "Toronto"
+	}
+	return "/job/" + place + "/" + strings.ReplaceAll(slug, " ", "-") + "_" + p.req + p.copy
 }
 
 // wdBoard is a stub Workday tenant that searches the way live boards were
@@ -50,6 +54,9 @@ type wdBoard struct {
 	repeatsTotal bool
 	// deaf makes the named searches find nothing, whatever the board holds.
 	deaf func(search string) bool
+	// noList answers the named searches with status 200 and a body that has
+	// no jobPostings list.
+	noList func(search string) bool
 	// refuse answers the n-th request (from 1) with this status when not 0.
 	refuse func(n int, search string) int
 }
@@ -122,6 +129,9 @@ func (b *wdBoard) RoundTrip(req *http.Request) (*http.Response, error) {
 		if status := b.refuse(len(b.requests), text); status != 0 {
 			return respond(status, "")
 		}
+	}
+	if b.noList != nil && b.noList(text) {
+		return respond(200, `{"total":0,"jobPostings":null}`)
 	}
 	found := b.search(text)
 	total := 0
@@ -450,6 +460,38 @@ func TestWorkdayStoredPostings(t *testing.T) {
 		r := read(&wdBoard{postings: postings}, wdApplyURL(closed), wdApplyURL(intern))
 		if r.err != nil || len(r.gone) != 0 {
 			t.Fatalf("gone %q, %v; want nothing called gone", r.gone, r.err)
+		}
+	})
+
+	// An answer that is not a list of postings says nothing: not that the
+	// posting is gone, and not that the board is empty.
+	t.Run("an answer without a list to a requisition request decides nothing", func(t *testing.T) {
+		board := wdWith(100, map[int]wdPosting{60: intern})
+		board.noList = func(search string) bool { return search == closed.req }
+		r := read(board, wdApplyURL(closed), wdApplyURL(intern))
+		if r.err != nil || len(r.gone) != 0 {
+			t.Fatalf("gone %q, %v; want nothing called gone", r.gone, r.err)
+		}
+	})
+
+	t.Run("an answer without a list from the board itself is not an empty board", func(t *testing.T) {
+		postings := make([]wdPosting, 30)
+		for i := range postings {
+			postings[i] = wdPosting{title: fmt.Sprintf("Loader Operator %d", i), req: fmt.Sprintf("JR%05d", i)}
+		}
+		board := &wdBoard{postings: postings}
+		board.noList = func(search string) bool { return search == "" }
+		r := read(board, wdApplyURL(closed))
+		if r.err != nil || len(r.gone) != 0 {
+			t.Fatalf("gone %q, %v; want nothing called gone", r.gone, r.err)
+		}
+	})
+
+	t.Run("a closed second posting is gone although the first of its requisition is listed", func(t *testing.T) {
+		first := wdPosting{title: second.title, req: second.req}
+		r := read(wdWith(100, map[int]wdPosting{70: first}), wdApplyURL(second), wdApplyURL(first))
+		if r.err != nil || !slices.Equal(r.gone, []string{wdApplyURL(second)}) {
+			t.Fatalf("gone %q, %v; want only the second posting", r.gone, r.err)
 		}
 	})
 

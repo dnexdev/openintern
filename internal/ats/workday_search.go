@@ -29,7 +29,9 @@ import (
 // So the results are not the board, and a posting missing from them is not
 // known to be closed. Every stored posting the searches did not return is
 // asked for by its requisition number, and only one the board does not
-// return then either is reported gone (model.KnownPostings).
+// return then either is reported gone (model.KnownPostings). The number is
+// what names a posting: the rest of its link changes when the employer
+// edits the title or the location.
 
 // workdaySearchTerms are the searches made on every board. Between them
 // they cover each kind of title classify.HasInternshipWord accepts, except
@@ -168,6 +170,9 @@ func workdayInternships(ctx context.Context, board WorkdayBoard) ([]any, error) 
 		case workdayListed:
 			proven = true
 			keep(p)
+			if now := workdayPath(p); now != path {
+				known.MarkListedAt(applyURL, WorkdayApplyURL(board, now))
+			}
 		case workdayNotListed:
 			missing = append(missing, applyURL)
 		default:
@@ -223,28 +228,66 @@ func workdayRequisitions(externalPath string) []string {
 	return []string{id}
 }
 
+// workdayFirstPage is the first page of one search. list is false when the
+// answer holds no list of postings: such an answer says nothing about the
+// board, least of all that it is empty.
+func workdayFirstPage(ctx context.Context, board WorkdayBoard, search string) (postings []any, list bool, err error) {
+	page, err := workdayJSON(ctx, WorkdayJobsURL(board), fetch.Options{Method: "POST",
+		Body: string(jsjson.Marshal(jsObject("appliedFacets", jsObject(), "limit", workdayPageSize, "offset", 0, "searchText", search)))})
+	if err != nil {
+		return nil, false, err
+	}
+	postings, list = get(page, "jobPostings").([]any)
+	return postings, list, nil
+}
+
+// workdayRequisitionPart is the end of a path after its last "_": the
+// requisition number with the "-1" of a second posting, if it has one.
+func workdayRequisitionPart(externalPath string) string {
+	if len(workdayRequisitions(externalPath)) == 0 {
+		return ""
+	}
+	return externalPath[strings.LastIndex(externalPath, "_")+1:]
+}
+
 // workdayLookUp asks the board for one posting by its requisition number.
-// workdayNotListed means every search came back whole and without it.
+//
+// The path before the number is made from the location and the title, so it
+// changes when an employer edits either. A result with the same requisition
+// part is therefore the same posting, still listed, whatever the rest of
+// its path says; it is returned as it is listed now. The part is compared
+// whole, so the first posting of a requisition does not stand in for its
+// closed "-1" copy.
+//
+// workdayNotListed means every answer was a whole list without the posting.
 func workdayLookUp(ctx context.Context, board WorkdayBoard, externalPath string) (any, workdayLookUpResult, error) {
 	ids := workdayRequisitions(externalPath)
 	if len(ids) == 0 {
 		return nil, workdayUnknown, nil
 	}
-	cut := false
+	part := workdayRequisitionPart(externalPath)
+	undecided := false
 	for _, id := range ids {
-		results, err := workdayPages(ctx, board, id, func([]any) bool { return false })
+		results, list, err := workdayFirstPage(ctx, board, id)
 		if err != nil {
 			return nil, workdayUnknown, err
 		}
+		var edited any
 		for _, p := range results {
 			if workdayPath(p) == externalPath {
 				return p, workdayListed, nil
 			}
+			if edited == nil && workdayRequisitionPart(workdayPath(p)) == part {
+				edited = p
+			}
 		}
-		// A full page is not the whole answer.
-		cut = cut || len(results) >= workdayPageSize
+		if edited != nil {
+			return edited, workdayListed, nil
+		}
+		// Not a list, or a full page: not the whole answer.
+		undecided = undecided || !list || len(results) >= workdayPageSize
 	}
-	if cut {
+	if undecided {
 		return nil, workdayUnknown, nil
 	}
 	return nil, workdayNotListed, nil
@@ -263,8 +306,8 @@ func workdayLookUpWorks(ctx context.Context, board WorkdayBoard, listed map[stri
 		}
 	}
 	if live == "" {
-		first, err := workdayPages(ctx, board, "", func([]any) bool { return false })
-		if err != nil {
+		first, list, err := workdayFirstPage(ctx, board, "")
+		if err != nil || !list {
 			return false, err
 		}
 		if len(first) == 0 {

@@ -22,11 +22,12 @@ type KnownPostings struct {
 	mu       sync.Mutex
 	searched bool
 	gone     map[string]bool
+	moved    map[string]string
 }
 
 // NewKnownPostings holds the apply links of a company's active jobs.
 func NewKnownPostings(applyURLs []string) *KnownPostings {
-	return &KnownPostings{urls: append([]string(nil), applyURLs...), gone: map[string]bool{}}
+	return &KnownPostings{urls: append([]string(nil), applyURLs...), gone: map[string]bool{}, moved: map[string]string{}}
 }
 
 // ApplyURLs are the links ingest handed over.
@@ -57,6 +58,28 @@ func (k *KnownPostings) MarkGone(applyURL string) {
 	k.mu.Lock()
 	k.gone[applyURL] = true
 	k.mu.Unlock()
+}
+
+// MarkListedAt records that the board still lists this posting, under
+// another link: an employer's edit of the title or the location changes it.
+func (k *KnownPostings) MarkListedAt(applyURL, now string) {
+	if k == nil {
+		return
+	}
+	k.mu.Lock()
+	k.moved[applyURL] = now
+	k.mu.Unlock()
+}
+
+// ListedAt is the link the board now lists this posting under, or "" when
+// the adapter found no other.
+func (k *KnownPostings) ListedAt(applyURL string) string {
+	if k == nil {
+		return ""
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.moved[applyURL]
 }
 
 // Searched reports whether any board was read through its search.
