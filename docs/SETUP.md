@@ -37,7 +37,7 @@ nothing in the daily pipeline reads it anymore.
 
 1. Import `dnexdev/openintern` at [vercel.com](https://vercel.com).
 2. Root [`vercel.json`](../vercel.json) already selects the Go function
-   (`api/index.go` → `server.Handler()`), skips pnpm install, and rewrites
+   (`api/index.go` → `server.Handler()`), skips the install step, and rewrites
    every path to that handler. Do **not** set the framework to Next.js.
 3. Environment variables (see [`.env.example`](../.env.example)):
    - Optional: `JOBS_DUMP_URL` (defaults to the `dump-latest` release)
