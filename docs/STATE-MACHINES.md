@@ -58,7 +58,7 @@ active in state and still invisible on the site.
 | From → To | Trigger |
 |---|---|
 | ∅ → active | Upsert matched tech internship, not stale |
-| active → inactive | `ShouldRetireJob` (board run × sighting); last-seen sweep (>14d); orphan company; stale rematch upsert; dead apply link (§16) |
+| active → inactive | `ShouldRetireJob` (board run × sighting); last-seen sweep (>14d); orphan company or company with `active: false` in YAML (registry sync, same run); stale rematch upsert; dead apply link (§16) |
 | inactive → active | Rematch upsert overwrites with `IsActive:!isStale` (no dedicated Reactivate), except a job retired for a dead apply link while its board lists the same link (§16) |
 | any → hidden | delist / kill-switch / enforce allowlist (no storage change for delist/kill) |
 
@@ -104,7 +104,7 @@ empty-run counter via `proven.NextEmptyRuns`.
 
 | State | Transition |
 |---|---|
-| active / inactive | Registry sync copies YAML each run; orphan companies forced inactive |
+| active / inactive | Registry sync copies YAML each run; orphan companies forced inactive. The active jobs of an inactive or orphan company are retired in that sync; setting `active: true` again lets the next run bring back the ones its board still lists, with their ids |
 
 ### 2b. Auto-disable overlay (not written to `active`)
 
@@ -116,7 +116,8 @@ empty-run counter via `proven.NextEmptyRuns`.
 
 **Invariant (claimed in code comments):** YAML `active` is the human switch;
 auto-disable must not be silently undone by registry sync. Effect: a company
-can be `active:true` in state while skipped as auto-disabled.
+can be `active:true` in state while skipped as auto-disabled. Its jobs stay:
+only the YAML switch retires them.
 
 ### 2c. Consecutive empty-run counter
 
