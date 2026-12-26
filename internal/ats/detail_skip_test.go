@@ -86,6 +86,10 @@ func (b *detailBoard) RoundTrip(req *http.Request) (*http.Response, error) {
 		if b.onDetail != nil {
 			b.onDetail()
 		}
+		// Like a real transport, no answer for a request cancelled in flight.
+		if err := req.Context().Err(); err != nil {
+			return nil, err
+		}
 		title := b.titles[i]
 		if title == "" {
 			title = "Compiler Intern"
@@ -320,8 +324,11 @@ func TestBoardOfRejectedTitlesAsksForNoDetails(t *testing.T) {
 	}
 }
 
-// A cancelled run must not hand back a board, whether the cancel lands
-// during a detail request or on a board that needs none.
+// A cancelled run must not hand back a board with details missing: a
+// detail request cut off by the cancel fails the board, and so does a
+// cancel that lands before the details are decided, even on a board that
+// needs none. (A cancel after every answer has arrived may still return
+// the board, which is then complete.)
 func TestCancelledFetchReturnsNoBoard(t *testing.T) {
 	for _, ats := range detailATS {
 		for name, titles := range map[string][]string{
