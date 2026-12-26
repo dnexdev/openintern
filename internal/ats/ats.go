@@ -199,11 +199,26 @@ func allDetails(ctx context.Context) bool {
 }
 
 // skipDetail reports whether a posting's detail request can be left out:
-// the classifier rejects the list title before it reads a description, so
+// the classifier rejects the list title whatever the description says, so
 // the list entry is all the plan needs. An entry without a title says
 // nothing about the posting and keeps its detail request.
-func skipDetail(ctx context.Context, listTitle string) bool {
-	return !allDetails(ctx) && listTitle != "" && !classify.PassesInternshipTitleGate(listTitle)
+//
+// A title that fails the title gate is always skipped. One that passes the
+// gate and is rejected all the same, for naming no role
+// (classify.TitleRejected), is skipped unless an active stored job is this
+// posting: one with the external id or the apply link the list entry gives
+// it (model.KnownPostings.Stored). That posting's detail is still asked
+// for, so the plan sees of a stored job what it saw before this rule, and
+// retires it on a description that loaded or keeps it as unverified when
+// the request failed, as it did.
+func skipDetail(ctx context.Context, listTitle, id, link string) bool {
+	if allDetails(ctx) || listTitle == "" {
+		return false
+	}
+	if !classify.PassesInternshipTitleGate(listTitle) {
+		return true
+	}
+	return classify.TitleRejected(listTitle) && !model.KnownPostingsFrom(ctx).Stored(id, link)
 }
 
 // pause is the TypeScript sleep(ms) between pages.

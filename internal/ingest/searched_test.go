@@ -162,6 +162,7 @@ func TestRunTellsTheAdapterWhatIsStored(t *testing.T) {
 		"other|wd5|Jobs":    {searchedJob("X")},
 	}
 	told := map[string][]string{}
+	storedIDs := map[string]string{}
 	answer := func(*model.KnownPostings) {}
 	var mu sync.Mutex // companies are fetched side by side
 	fetcher := func(ctx context.Context, _, token string) ([]model.NormalizedJob, error) {
@@ -169,6 +170,12 @@ func TestRunTellsTheAdapterWhatIsStored(t *testing.T) {
 		defer mu.Unlock()
 		known := model.KnownPostingsFrom(ctx)
 		told[token] = slices.Sorted(slices.Values(known.ApplyURLs()))
+		storedIDs[token] = ""
+		for _, id := range []string{"A", "B", "C", "D", "X"} {
+			if known.Stored(id, "") {
+				storedIDs[token] += id
+			}
+		}
 		if token == "acme|wd1|Careers" {
 			answer(known)
 		}
@@ -218,12 +225,19 @@ func TestRunTellsTheAdapterWhatIsStored(t *testing.T) {
 	if got := active(); !slices.Equal(got, []string{"B", "C", "D", "X"}) || sum.JobsDeactivated != 1 {
 		t.Fatalf("active %v after %d retirements, want A retired and B kept", got, sum.JobsDeactivated)
 	}
+	// The ids of the same jobs went with the links.
+	if storedIDs["acme|wd1|Careers"] != "ABCD" || storedIDs["acme|wd1|Students"] != "ABCD" || storedIDs["other|wd5|Jobs"] != "X" {
+		t.Errorf("adapters were told of the stored ids %v, want each company's active jobs", storedIDs)
+	}
 
 	// Day 3: the same read again. A retired job is not asked about again.
 	answer = func(k *model.KnownPostings) { k.MarkSearched() }
 	sum = run()
 	if got := told["acme|wd1|Careers"]; slices.Contains(got, searchedJob("A").ApplyURL) || len(got) != 3 {
 		t.Errorf("told %v, want the three links still active", got)
+	}
+	if storedIDs["acme|wd1|Careers"] != "BCD" {
+		t.Errorf("adapter was told of the stored ids %q, want the retired job left out", storedIDs["acme|wd1|Careers"])
 	}
 	if got := active(); !slices.Equal(got, []string{"B", "C", "D", "X"}) || sum.JobsDeactivated != 0 {
 		t.Fatalf("active %v after %d retirements, want no change", got, sum.JobsDeactivated)

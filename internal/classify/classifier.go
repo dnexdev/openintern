@@ -38,7 +38,6 @@ var (
 
 // PassesInternshipTitleGate is the title-only first step of IsTechInternship:
 // when it is false, IsTechInternship is false whatever the description says.
-// Adapters use it to skip fetching descriptions they would throw away.
 func PassesInternshipTitleGate(title string) bool {
 	return HasInternshipWord(title) && !excludeSeniorityRE.MatchString(title) &&
 		!(excludeManagerRE.MatchString(title) && !allowedManagerRE.MatchString(title)) &&
@@ -52,20 +51,57 @@ func HasInternshipWord(title string) bool {
 	return internshipTitleRE.match(title, fold(title))
 }
 
+// titleVerdict is what a title alone settles about a posting.
+type titleVerdict int
+
+const (
+	// titleRejected: not a tech internship, whatever the description says.
+	titleRejected titleVerdict = iota
+	// titleNeedsDescription: a tech internship if the description names a role.
+	titleNeedsDescription
+	// titleAccepted: a tech internship, whatever the description says.
+	titleAccepted
+)
+
+// judgeTitle is every test IsTechInternship makes on the title. It is the
+// only place those tests are made, so IsTechInternship and TitleRejected
+// cannot come to disagree.
+func judgeTitle(title string) titleVerdict {
+	switch {
+	case !PassesInternshipTitleGate(title):
+		return titleRejected
+	case len(ExtractRoles(title)) > 0:
+		return titleAccepted
+	case genericTechTitleRE.MatchString(title):
+		return titleNeedsDescription
+	}
+	return titleRejected
+}
+
 // IsTechInternship reports whether a title has an internship signal and maps
-// to at least one supported technical role.
+// to at least one supported technical role. The description is read for one
+// kind of title only: a generic one ("Engineering Intern") that names no
+// role itself.
 func IsTechInternship(title string, description ...string) bool {
-	if !PassesInternshipTitleGate(title) {
-		return false
-	}
-	if len(ExtractRoles(title)) > 0 {
+	switch judgeTitle(title) {
+	case titleAccepted:
 		return true
+	case titleNeedsDescription:
+		descriptionText := ""
+		if len(description) != 0 {
+			descriptionText = description[0]
+		}
+		return len(ExtractRoles("", descriptionText)) > 0
 	}
-	descriptionText := ""
-	if len(description) != 0 {
-		descriptionText = description[0]
-	}
-	return genericTechTitleRE.MatchString(title) && len(ExtractRoles("", descriptionText)) > 0
+	return false
+}
+
+// TitleRejected reports whether IsTechInternship is false for this title
+// whatever the description says: the title fails the gate, or it names no
+// role and is not a generic title a description can speak for. Adapters use
+// it to skip fetching descriptions nothing would read.
+func TitleRejected(title string) bool {
+	return judgeTitle(title) == titleRejected
 }
 
 // LooksRemote finds remote-work wording in locations or the title.

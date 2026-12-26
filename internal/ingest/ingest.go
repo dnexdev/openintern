@@ -463,13 +463,14 @@ func Run(ctx context.Context, st *state.State, opts Options) (Summary, error) {
 		// where a board read through its search answers (model.KnownPostings).
 		known := make([]*model.KnownPostings, len(chunk))
 		for k, c := range chunk {
-			var links []string
+			var links, ids []string
 			for _, j := range jobsByCompany[c.ID] {
 				if truthy(j.Value("is_active")) {
 					links = append(links, j.ApplyURL)
+					ids = append(ids, j.ExternalJobID)
 				}
 			}
-			known[k] = model.NewKnownPostings(links)
+			known[k] = model.NewKnownPostings(links, ids...)
 		}
 		var wg sync.WaitGroup
 		for k, c := range chunk {
