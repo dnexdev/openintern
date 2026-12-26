@@ -127,7 +127,7 @@ empty-run counter via `proven.NextEmptyRuns`.
 | State | Rule |
 |---|---|
 | Enabled | default |
-| Disabled | 7 consecutive error runs (tier-1 / manual ATS exempt) |
+| Disabled | 7 consecutive error runs, passing over throttled (429) ones, which neither count nor end the row (tier-1 / manual ATS exempt) |
 | Recheck | Disabled and last failure ≥7 days ago → fetch once |
 
 **Invariant (claimed in code comments):** YAML `active` is the human switch;
