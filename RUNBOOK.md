@@ -15,6 +15,10 @@ contained.
 | Disable Ingest / Dump | Stop new data | Actions → workflow → ⋯ → Disable workflow | immediate |
 | Instant rollback | Previous production deploy | Vercel → Deployments → ⋯ → Promote | ~1 min |
 
+The kill switch is off until `OPENINTERN_KILL_SWITCH_URL` is set on the
+Vercel project (see "Connecting the kill switch" below). While it is unset,
+editing a kill switch file changes nothing: use the delist list.
+
 Kill switch format (`OPENINTERN_KILL_SWITCH_URL` points at the raw file):
 
 ```json
@@ -22,20 +26,61 @@ Kill switch format (`OPENINTERN_KILL_SWITCH_URL` points at the raw file):
   "maintenance": false, "message": "optional text for the maintenance page" }
 ```
 
-If the file can't be read, the last good copy stays in force. Entries that must
-outlive it go in `packages/db/src/delisted.ts` (needs a PR and deploy).
+The file must be one JSON object with only these five keys, spelt as above:
+`jobs`, `companies` and `hosts` are lists of strings, `maintenance` is `true`
+or `false`, `message` is a string. Leave a key out or give it an empty list to
+hide nothing; `{}` is a valid file. `docs/killswitch.example.json` is a copy
+to start from.
+
+- A file the site cannot read or that breaks these rules (a list in place of
+  the object, a misspelt key, `null`, a trailing comma) is refused. The last
+  good copy stays in force and the site asks again every 30 seconds.
+- A newly started instance has no last good copy. Until it reads a good file
+  the whole site and API answer 503, and `/api/v1/status` says
+  `Kill switch unavailable`. Fix the file, or remove the variable and
+  redeploy to run without a kill switch.
+- After every edit, open the raw URL and `/api/v1/status`.
+
+Entries that must outlive the kill switch go in the delist list,
+`internal/registry/delisted.go` (needs a PR and a deploy).
+
+## Delisting a job (works without the kill switch)
+
+1. Find the job id: it is the `id` in `/api/v1/jobs?q=<title>`, and the
+   job page URL ends in its first eight characters.
+2. In `internal/registry/delisted.go` add one line to the list, the id and
+   the reason:
+   `{"<job uuid>", "#<issue> <company> <title>: <why>, <date>"},`
+   In the GitHub app or on the web: open the file, edit, commit to a new
+   branch, open the pull request.
+3. Merge once the checks pass. No other file has to change.
+4. About 2 minutes after the merge the deploy is live and the job is gone
+   from the site, the sitemap and the API. Check that
+   `/api/v1/jobs/<job uuid>` answers 404.
+5. The public dump still carries it until the next Dump run. To replace it
+   now: Actions → Dump → Run workflow. The new dump drops the job and names
+   it in `denylist.json` for mirrors.
 
 ## Phishing or scam listing
 
-1. Kill switch: add the job id, and the company or apply host if more than one
-   listing is affected.
-2. Check `data/apply-hosts.tsv` and the company's YAML entry: who added the
-   host or board token, and was the employer verified? Remove the row.
-3. Add the job id to `packages/db/src/delisted.ts` so it stays down in the next
-   dump and for mirrors (`denylist.json`).
-4. If the dump already carries it, delete the affected dated snapshots
-   (`gh release delete dump-YYYY-MM-DD --cleanup-tag`) and let the next run
-   replace `dump-latest`.
+1. Hide it. With the kill switch connected: add the job id, and the company
+   or apply host if more than one listing is affected. Without it: delist the
+   job (above); for a whole company, set it `active: false` (step 2).
+2. Check how the link got in: the company's entry in `data/companies/*.yaml`
+   (who added the board token, was the employer verified?) and its rows in
+   `data/apply-hosts.tsv`. Most apply hosts are derived from the entry's
+   `ats` and `board_token`, so deleting a row from the table does not block
+   them. To stop the source, set the entry `active: false` or remove it: the
+   next daily run retires every job of that company. Delete the table row as
+   well if the host was added by hand.
+3. Delist the job ids (above) so they stay down in the next dump and for
+   mirrors (`denylist.json`).
+4. If a published dump already carries the listing, delete the dated
+   snapshots that have it
+   (`gh release delete dump-YYYY-MM-DD --cleanup-tag --yes`, or Releases →
+   the snapshot → Delete in the GitHub app), then run Dump by hand so
+   `dump-latest` is replaced.
+5. Log it in INCIDENTS.md.
 
 ## Bad data (wrong, stale or missing listings at scale)
 
@@ -82,10 +127,35 @@ outlive it go in `packages/db/src/delisted.ts` (needs a PR and deploy).
 
 Act only on requests from the company's own domain (see DATA.md).
 
-1. Kill switch for the listing or company, then the delist registry (or set the
-   company `active: false` in YAML.
-2. Delete dated snapshots that carry it.
+1. One listing: delist the job (see "Delisting a job"). The whole company:
+   set it `active: false` in its `data/companies/*.yaml` entry, or remove the
+   entry; the next daily run retires all its jobs and the dump after it drops
+   them. If that moves the dump's total by more than 10%, the dump gate holds
+   the release until the change is approved in `data/expected-delta.json`.
+   With the kill switch connected, use it first for the minutes in between.
+2. Delete dated snapshots that carry it
+   (`gh release delete dump-YYYY-MM-DD --cleanup-tag --yes`) and run Dump by
+   hand.
 3. Log it in INCIDENTS.md (date, requester domain, what was removed).
+
+## Connecting the kill switch
+
+Done once, by the maintainer. Until then the kill switch row in the table
+above does nothing.
+
+1. Create a repository for the file (the table calls it `openintern-ops`) and
+   add `killswitch.json` with the contents of `docs/killswitch.example.json`.
+   The site fetches it without credentials, so the raw URL must be readable
+   without signing in.
+2. Open the raw URL in a browser and check it shows the file:
+   `https://raw.githubusercontent.com/<owner>/openintern-ops/main/killswitch.json`.
+3. Vercel → Settings → Environment Variables: set
+   `OPENINTERN_KILL_SWITCH_URL` to that URL for Production, then Redeploy.
+4. Open `/api/v1/status`. `Kill switch unavailable` means the site cannot
+   read the file: the site is down until the URL or the file is fixed or the
+   variable is removed.
+5. Drill it: add a job id to `jobs`, wait for the delay in the table, check
+   `/api/v1/jobs/<job uuid>` answers 404, then take the id out again.
 
 ## Freeze periods (Dec 16 – Jan 4, Jul 15 – Dec 15)
 
