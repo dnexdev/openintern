@@ -24,20 +24,14 @@ type familyAcc struct {
 	postings        []JobPosting
 }
 
+// liveJobs is the public job set. The slice is shared between requests: read
+// it, never change it.
 func (s *Store) liveJobs(ctx context.Context) ([]model.DumpJob, *model.JobsDump, error) {
-	ks := s.RefreshKillSwitch(ctx)
-	dump, err := s.jobsDump(ctx)
+	live, err := s.live(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	now := s.now()
-	jobs := make([]model.DumpJob, 0, len(dump.Jobs))
-	for _, job := range dump.Jobs {
-		if s.publishable(job, ks) && s.isPublic(job, now) {
-			jobs = append(jobs, job)
-		}
-	}
-	return jobs, dump, nil
+	return live.jobs, live.dump, nil
 }
 
 func dataSource(dump *model.JobsDump) DataSource {
@@ -81,7 +75,8 @@ func sortTimestamp(job model.DumpJob, familySort FamilySort) time.Time {
 	return t
 }
 
-func filterJobs(jobs []model.DumpJob, opts FamilyQuery) []model.DumpJob {
+// matchJobs keeps the jobs a query asks for, in the order given.
+func matchJobs(jobs []model.DumpJob, opts FamilyQuery) []model.DumpJob {
 	query := strings.ToLower(opts.Query)
 	filtered := make([]model.DumpJob, 0, len(jobs))
 	for _, job := range jobs {
@@ -114,9 +109,6 @@ func filterJobs(jobs []model.DumpJob, opts FamilyQuery) []model.DumpJob {
 		}
 		filtered = append(filtered, job)
 	}
-	sort.SliceStable(filtered, func(i, j int) bool {
-		return sortTimestamp(filtered[i], opts.Sort).After(sortTimestamp(filtered[j], opts.Sort))
-	})
 	return filtered
 }
 
@@ -327,9 +319,19 @@ func isoMilliseconds(t time.Time) string {
 	return t.UTC().Format("2006-01-02T15:04:05.000Z")
 }
 
+// ownPostings copies postings out of a shared page, so the caller owns every
+// slice it is handed.
+func ownPostings(postings []JobPosting) []JobPosting {
+	out := append([]JobPosting(nil), postings...)
+	for i := range out {
+		out[i].Locations = nonNilStrings(out[i].Locations)
+	}
+	return out
+}
+
 // Query filters, groups, sorts and paginates the public job corpus.
 func (s *Store) Query(ctx context.Context, opts FamilyQuery) (FamilyPage, error) {
-	jobs, dump, err := s.liveJobs(ctx)
+	live, err := s.live(ctx)
 	if err != nil {
 		return FamilyPage{}, err
 	}
@@ -342,7 +344,7 @@ func (s *Store) Query(ctx context.Context, opts FamilyQuery) (FamilyPage, error)
 	if opts.Offset < 0 {
 		opts.Offset = 0
 	}
-	families := orderFamilies(familiesFromJobs(filterJobs(jobs, opts), opts), opts.Sort)
+	families := live.families(opts)
 	total := len(families)
 	start := min(opts.Offset, total)
 	end := total
@@ -362,11 +364,11 @@ func (s *Store) Query(ctx context.Context, opts FamilyQuery) (FamilyPage, error)
 			Excerpt:        family.excerpt,
 			Source:         family.source,
 			FirstSeenAt:    isoMilliseconds(family.sortTime),
-			Postings:       append([]JobPosting(nil), family.postings...),
+			Postings:       ownPostings(family.postings),
 		})
 	}
 	if page == nil {
 		page = []JobFamily{}
 	}
-	return FamilyPage{Families: page, Total: total, DataSource: dataSource(dump)}, nil
+	return FamilyPage{Families: page, Total: total, DataSource: dataSource(live.dump)}, nil
 }

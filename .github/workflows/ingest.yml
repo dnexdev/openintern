@@ -136,7 +136,7 @@ jobs:
           git push origin HEAD
 
   # One open issue collects auto-disables and suspected blocks for a person to
-  # confirm; each run with something new adds a comment.
+  # confirm; each run whose digest differs from the last one adds a comment.
   digest:
     needs: ingest
     if: needs.ingest.outputs.digest == 'true'
@@ -161,6 +161,14 @@ jobs:
           Run: $RUN_URL"
           n=$(gh issue list --state open --label ingest-digest --json number --jq '.[0].number // empty')
           if [ -n "$n" ]; then
+            # The digest lists everything that still needs a look, so it often
+            # repeats. Say it once: skip when the newest comment (or the issue
+            # itself, before any comment) is this digest with another run link.
+            last=$(gh issue view "$n" --json body,comments --jq '.comments[-1].body // .body' | tr -d '\r')
+            if [ "${last%$'\n\nRun: '*}" = "$(tr -d '\r' < digest/ingest-digest.md)" ]; then
+              echo "Same digest as the last one on #$n; not commenting again."
+              exit 0
+            fi
             gh issue comment "$n" --body "$body"
           else
             gh issue create --title "Ingest needs a look" --body "$body" \

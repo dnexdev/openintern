@@ -3,6 +3,7 @@ package proofgate
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -163,6 +164,44 @@ func TestGoMutantsPairWithBendRows(t *testing.T) {
 		if n := strings.Count(string(b), m.Find); n != 1 {
 			t.Errorf("bend %q: text occurs %d times in %s", m.Why, n, m.File)
 		}
+	}
+}
+
+// A surviving mutant must be counted and named, and one that could not be tried
+// must fail the run, whichever finishes first.
+func TestRunMutants(t *testing.T) {
+	rows := make([]Mutant, 40)
+	for i := range rows {
+		rows[i].Why = fmt.Sprintf("bug %02d", i)
+	}
+	var out bytes.Buffer
+	g := &Gate{Stdout: &out}
+	n, err := g.runMutants(rows, "go", func(m Mutant) (bool, error) {
+		return m.Why == "bug 07" || m.Why == "bug 31", nil
+	})
+	if n != 2 || err != nil {
+		t.Fatalf("got %d survivors, %v; want 2, nil", n, err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != len(rows) {
+		t.Fatalf("%d lines for %d mutants", len(lines), len(rows))
+	}
+	for i, l := range lines {
+		want := "killed  "
+		if i == 7 || i == 31 {
+			want = "SURVIVED"
+		}
+		if !strings.HasPrefix(l, want) || !strings.HasSuffix(l, rows[i].Why) {
+			t.Errorf("line %d: %q, want %s %s", i, l, want, rows[i].Why)
+		}
+	}
+	if _, err := g.runMutants(rows, "go", func(m Mutant) (bool, error) {
+		if m.Why == "bug 39" {
+			return false, fail("does not compile")
+		}
+		return false, nil
+	}); err == nil {
+		t.Fatal("a mutant that could not be tried passed the run")
 	}
 }
 

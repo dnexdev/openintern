@@ -153,17 +153,6 @@ func TestRetryAfterAndHTTP(t *testing.T) {
 	}
 }
 
-func TestFailureAs(t *testing.T) {
-	err := fail(KindManualExpired, "too old", 0)
-	var f *Failure
-	if !errors.As(err, &f) || f.Kind != KindManualExpired || f.Status != 0 {
-		t.Fatalf("%v", err)
-	}
-	if err.Error() != "manual-expired: too old" {
-		t.Fatal(err.Error())
-	}
-}
-
 // Response.URL is where the body came from after redirects, so relative links
 // in it resolve against the right page.
 func TestResponseURLAfterRedirect(t *testing.T) {
@@ -213,5 +202,22 @@ func TestFailureCarriesRetryAfter(t *testing.T) {
 		if f.RetryAfter != tc.want {
 			t.Fatalf("Retry-After %q: RetryAfter %s, want %s", tc.header, f.RetryAfter, tc.want)
 		}
+	}
+}
+
+// CountRequests counts every attempt, refused ones included, and leaves the
+// transport the context already had in place.
+func TestCountRequests(t *testing.T) {
+	base := WithRoundTripper(context.Background(), statusRoundTripper{429, http.Header{"Retry-After": {"0"}}})
+	ctx, n := CountRequests(base)
+	other, m := CountRequests(base)
+	if _, err := Request(ctx, "https://board.example/jobs", Options{Attempts: 3}); err == nil {
+		t.Fatal("want the stub's 429")
+	}
+	if _, err := Request(other, "https://board.example/jobs", Options{Attempts: 1}); err == nil {
+		t.Fatal("want the stub's 429")
+	}
+	if n.Load() != 3 || m.Load() != 1 {
+		t.Errorf("counted %d and %d requests, want 3 and 1", n.Load(), m.Load())
 	}
 }

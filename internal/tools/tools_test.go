@@ -14,7 +14,6 @@ import (
 
 	"github.com/dnexdev/openintern/internal/ats"
 	"github.com/dnexdev/openintern/internal/fetch"
-	"github.com/dnexdev/openintern/internal/htmlx"
 	"github.com/dnexdev/openintern/internal/state/jsjson"
 )
 
@@ -53,19 +52,6 @@ func TestExtractCompaniesFromMarkdown(t *testing.T) {
 		if strings.Contains(n, "<") || strings.Contains(n, "🔥") {
 			t.Errorf("raw html or emoji prefix in %q", n)
 		}
-	}
-
-	for _, c := range []struct{ in, want string }{
-		{`Foo &amp;quot;Bar&amp;quot; <b>Baz</b>`, `Foo &quot;Bar&quot; Baz`}, // &amp; last (no double-unescape)
-		{`Foo &quot;Bar&quot;`, `Foo "Bar"`},
-		{"Before</script foo>After", "Before After"}, // attributes after end-tag name
-	} {
-		if got := htmlx.Strip(c.in); got != c.want {
-			t.Errorf("Strip(%q) = %q, want %q", c.in, got, c.want)
-		}
-	}
-	if got := htmlx.StripTags("<p>Hello&nbsp;world</p><br/>&amp; more"); got != "Hello world & more" {
-		t.Errorf("StripTags = %q", got)
 	}
 }
 

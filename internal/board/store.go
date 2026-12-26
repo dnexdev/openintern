@@ -165,10 +165,15 @@ func (s *Store) Company(ctx context.Context, slug string) (*Company, DataSource,
 }
 
 func (s *Store) CompanyOptions(ctx context.Context) ([]CompanyOption, DataSource, error) {
-	jobs, dump, err := s.liveJobs(ctx)
+	live, err := s.live(ctx)
 	if err != nil {
 		return nil, DataSource{}, err
 	}
+	return append([]CompanyOption{}, live.options()...), dataSource(live.dump), nil
+}
+
+// companyOptions lists each company with a public job once, by name.
+func companyOptions(jobs []model.DumpJob) []CompanyOption {
 	bySlug := make(map[string]string)
 	for _, job := range jobs {
 		bySlug[job.Company.Slug] = job.Company.Name
@@ -178,26 +183,19 @@ func (s *Store) CompanyOptions(ctx context.Context) ([]CompanyOption, DataSource
 		options = append(options, CompanyOption{Slug: slug, Name: name})
 	}
 	sort.SliceStable(options, func(i, j int) bool { return compareCompanyName(options[i].Name, options[j].Name) })
-	if options == nil {
-		options = []CompanyOption{}
-	}
-	return options, dataSource(dump), nil
+	return options
 }
 
 func (s *Store) CorpusStats(ctx context.Context) (CorpusStats, error) {
-	jobs, dump, err := s.liveJobs(ctx)
+	live, err := s.live(ctx)
 	if err != nil {
 		return CorpusStats{}, err
 	}
-	slugs := make(map[string]struct{})
-	for _, job := range jobs {
-		slugs[job.Company.Slug] = struct{}{}
-	}
-	generatedAt := dump.GeneratedAt
+	generatedAt := live.dump.GeneratedAt
 	return CorpusStats{
-		ActiveCompanies: len(slugs),
+		ActiveCompanies: len(live.options()),
 		LastIngest:      &generatedAt,
-		DataSource:      dataSource(dump),
+		DataSource:      dataSource(live.dump),
 	}, nil
 }
 
@@ -319,18 +317,14 @@ func (s *Store) HeroPreview(ctx context.Context) (HeroPreview, error) {
 }
 
 func (s *Store) DumpStatus(ctx context.Context) (DumpStatus, error) {
-	jobs, dump, err := s.liveJobs(ctx)
+	live, err := s.live(ctx)
 	if err != nil {
 		return DumpStatus{}, err
 	}
-	companies := make(map[string]struct{})
-	for _, job := range jobs {
-		companies[job.Company.Slug] = struct{}{}
-	}
 	return DumpStatus{
-		GeneratedAt:     dump.GeneratedAt,
-		ActiveJobs:      len(jobs),
-		ActiveCompanies: len(companies),
+		GeneratedAt:     live.dump.GeneratedAt,
+		ActiveJobs:      len(live.jobs),
+		ActiveCompanies: len(live.options()),
 	}, nil
 }
 

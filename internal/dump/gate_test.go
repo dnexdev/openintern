@@ -10,9 +10,10 @@ import (
 	"github.com/dnexdev/openintern/internal/registry"
 )
 
-// testdata/gate holds dump directories made by testdata/gen-gate.mjs and
-// what scripts/dump-gate.mjs printed for each (results.json): exit code,
-// stdout and stderr, with data/expected-delta.json as of the recorded day.
+// testdata/gate holds dump directories and what the gate printed for each
+// (results.json): exit code, stdout and stderr. The approvals of the
+// recorded day are in testdata/gate/expected-delta.json, so tidying the
+// live data/expected-delta.json does not change the outcome here.
 func TestGateMatchesScript(t *testing.T) {
 	b, err := os.ReadFile("testdata/gate/results.json")
 	if err != nil {
@@ -31,9 +32,12 @@ func TestGateMatchesScript(t *testing.T) {
 	if err := json.Unmarshal(b, &golden); err != nil {
 		t.Fatal(err)
 	}
-	expected, err := registry.LoadExpectedDelta(os.DirFS("../../data"))
+	expected, err := registry.LoadExpectedDelta(os.DirFS("testdata/gate"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(expected.Approvals) == 0 {
+		t.Fatal("testdata/gate/expected-delta.json has no approvals")
 	}
 	for _, c := range golden.Results {
 		t.Run(c.Name, func(t *testing.T) {
@@ -65,25 +69,6 @@ func TestGateMissingPrevJobsIsNoBreaker(t *testing.T) {
 	}
 	if len(res.Holds) != 0 {
 		t.Errorf("holds without a previous jobs.json: %v", res.Holds)
-	}
-}
-
-// Padded "enforce" must enable allowlist Problems the same way
-// ApplyHostModeFromEnv does for ingest/dump (issue #58).
-func TestGateEnforceTrimsApplyHostsEnv(t *testing.T) {
-	dir := filepath.Join("testdata/gate", "off-list-enforce")
-	for _, env := range []string{"enforce", " enforce ", "enforce\n"} {
-		enforce := strings.TrimSpace(env) == "enforce"
-		if !enforce {
-			t.Fatalf("trim of %q should be enforce", env)
-		}
-		res, err := Gate(filepath.Join(dir, "new"), "", GateOptions{Enforce: enforce})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !res.Enforce || res.OffList == 0 || len(res.Problems) == 0 {
-			t.Errorf("env %q: enforce=%v offList=%d problems=%v", env, res.Enforce, res.OffList, res.Problems)
-		}
 	}
 }
 

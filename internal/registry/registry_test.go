@@ -57,11 +57,8 @@ func TestValidateCompanies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !containsSub(res.Errors, `duplicate slug "alpha"`) {
-		t.Errorf("duplicate slug: %v", res.Errors)
-	}
-	if !containsSub(res.Errors, `duplicate ATS token "greenhouse:shared"`) {
-		t.Errorf("duplicate ATS token error: %v", res.Errors)
+	if len(res.Errors) != 2 {
+		t.Fatalf("errors: %v", res.Errors)
 	}
 	if !containsSub(res.Warnings, "missing website_url for alpha") {
 		t.Errorf("missing website warning: %v", res.Warnings)

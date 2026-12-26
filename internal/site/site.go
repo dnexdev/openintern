@@ -35,14 +35,9 @@ var templateFiles embed.FS
 var staticFiles embed.FS
 
 // Static returns the embedded assets (CSS, JS, fonts, icons, the Open Graph
-// image) rooted so that "site.css" is served at AssetPrefix+"site.css".
-func Static() fs.FS {
-	sub, err := fs.Sub(staticFiles, "static")
-	if err != nil {
-		panic(err)
-	}
-	return sub
-}
+// image) rooted so that "site.css" is served at AssetPrefix+"site.css". The
+// stylesheet is served with its asset references versioned; see assetSet.
+func Static() fs.FS { return assets().files }
 
 // reader is the part of *board.Store the pages use; tests run the real store
 // over a fixture dump.
