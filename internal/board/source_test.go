@@ -196,3 +196,34 @@ func TestReloadAheadSwitch(t *testing.T) {
 		host.Close()
 	}
 }
+
+// A dump swapped in by a reload that ran behind a request reaches the shared
+// public job set: the listing it dropped is gone on the next request.
+func TestReloadBehindRequestReplacesPublicSet(t *testing.T) {
+	now := time.Date(2026, time.November, 25, 1, 0, 0, 0, time.UTC)
+	store, directory := fileStore(t, &now)
+	ctx := context.Background()
+	if status, err := store.DumpStatus(ctx); err != nil || status.ActiveJobs != 1 {
+		t.Fatalf("first = %+v, %v", status, err)
+	}
+
+	writeTestFile(t, filepath.Join(directory, "jobs.json"), `{"generatedAt":"2026-11-25T00:55:00.000Z","jobs":[]}`)
+	now = now.Add(DumpRefreshInterval - time.Minute)
+	if status, err := store.DumpStatus(ctx); err != nil || status.ActiveJobs != 1 {
+		t.Fatalf("in the margin = %+v, %v; want the copy in hand", status, err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		status, err := store.DumpStatus(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.ActiveJobs == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the removed listing is still public after the reload")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}

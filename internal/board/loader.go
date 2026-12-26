@@ -74,10 +74,11 @@ type loader[T any] struct {
 }
 
 type loadRun struct {
-	done    chan struct{} // closed when the load has ended
-	started time.Time
-	err     error // set before done is closed
-	cancel  context.CancelFunc
+	done     chan struct{} // closed when the load has ended
+	replaced chan struct{} // closed when the load was given up as lost
+	started  time.Time
+	err      error // set before done is closed
+	cancel   context.CancelFunc
 }
 
 func (l *loader[T]) get(ctx context.Context, now func() time.Time, p loadPolicy, load func(context.Context) (T, error)) (T, error) {
@@ -89,8 +90,7 @@ func (l *loader[T]) get(ctx context.Context, now func() time.Time, p loadPolicy,
 	failed := false // a load failed while this request waited
 	for {
 		l.mu.Lock()
-		// Wall clock: a suspended instance must not see its copy as younger than it is.
-		t := now().Round(0)
+		t := now()
 		if arrived.IsZero() {
 			arrived = t
 		}
@@ -101,7 +101,7 @@ func (l *loader[T]) get(ctx context.Context, now func() time.Time, p loadPolicy,
 			default:
 			}
 		}
-		if age := t.Sub(l.checkedAt); l.has && age < p.refresh {
+		if age := since(t, l.checkedAt); l.has && age < p.refresh {
 			if p.ahead && (l.recheck || age >= p.refresh-p.refresh/aheadFraction) && l.mayRetry(t, retryBehindCopy, retryBehindCopyMax) {
 				l.start(t, false, p, now, load)
 			}
@@ -132,7 +132,7 @@ func (l *loader[T]) get(ctx context.Context, now func() time.Time, p loadPolicy,
 		// next load is due. A request that was already waiting when it
 		// failed goes on to the next load; one that arrives just after (the
 		// home page asks three times in a row) does not start it.
-		if !l.has && l.run == nil && l.err != nil && (!l.mayRetry(t, p.retry, p.retryMax) || waited == nil && t.Sub(l.failedAt) < failureEcho) {
+		if !l.has && l.run == nil && l.err != nil && (!l.mayRetry(t, p.retry, p.retryMax) || waited == nil && since(t, l.failedAt) < failureEcho) {
 			err := l.err
 			l.mu.Unlock()
 			return zero, err
@@ -147,6 +147,7 @@ func (l *loader[T]) get(ctx context.Context, now func() time.Time, p loadPolicy,
 		}
 		select {
 		case <-waited.done:
+		case <-waited.replaced:
 		case <-timer.C:
 		case <-ctx.Done():
 			// The visitor left. The load carries on for the next one.
@@ -161,13 +162,20 @@ func (l *loader[T]) get(ctx context.Context, now func() time.Time, p loadPolicy,
 	}
 }
 
+// since is how long ago then was: the longer of what the wall clock and the
+// monotonic clock say. An instance suspended between requests may see only
+// one of them move, and a clock set back must not make a copy younger.
+func since(now, then time.Time) time.Duration {
+	return max(now.Sub(then), now.Round(0).Sub(then.Round(0)))
+}
+
 // mayRetry reports whether enough time has passed since the last load began
 // for another one, given how many have failed in a row. The caller holds l.mu.
 func (l *loader[T]) mayRetry(t time.Time, pause, pauseMax time.Duration) bool {
 	for i := 1; i < l.failures && pause < pauseMax; i++ {
 		pause *= 2
 	}
-	return l.failures == 0 || t.Sub(l.lastStart) >= min(pause, pauseMax)
+	return l.failures == 0 || since(t, l.lastStart) >= min(pause, pauseMax)
 }
 
 // start returns the running load, beginning one if there is none or the
@@ -175,13 +183,14 @@ func (l *loader[T]) mayRetry(t time.Time, pause, pauseMax time.Duration) bool {
 // no copy inside its interval. The caller holds l.mu.
 func (l *loader[T]) start(t time.Time, due bool, p loadPolicy, now func() time.Time, load func(context.Context) (T, error)) *loadRun {
 	if run := l.run; run != nil {
-		if t.Sub(run.started) < loadLostAfter {
+		if since(t, run.started) < loadLostAfter {
 			return run
 		}
 		run.cancel()
+		close(run.replaced)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	run := &loadRun{done: make(chan struct{}), started: t, cancel: cancel}
+	run := &loadRun{done: make(chan struct{}), replaced: make(chan struct{}), started: t, cancel: cancel}
 	l.run, l.lastStart = run, t
 	go func() {
 		defer cancel()
@@ -194,11 +203,11 @@ func (l *loader[T]) start(t time.Time, due bool, p loadPolicy, now func() time.T
 				l.value, l.has, l.checkedAt = value, true, t
 				l.recheck, l.failures, l.err = false, 0, nil
 			} else {
-				l.failures, l.err, l.failedAt = l.failures+1, err, now().Round(0)
+				l.failures, l.err, l.failedAt = l.failures+1, err, now()
 				if due && l.has {
 					// As before: a failed check keeps the old copy for one
 					// more interval.
-					if now().Round(0).Sub(l.checkedAt) >= p.refresh {
+					if since(now(), l.checkedAt) >= p.refresh {
 						l.checkedAt = t
 					}
 					l.recheck = true

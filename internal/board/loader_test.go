@@ -385,11 +385,19 @@ func TestLoaderDropsResultOfReplacedLoad(t *testing.T) {
 		if err != nil || value != "fresh" {
 			t.Fatalf("replacement = %q, %v", value, err)
 		}
+		// The request that was waiting on the lost load moves on at once,
+		// though that load has still not returned.
+		synctest.Wait()
+		select {
+		case got := <-first:
+			if got != "fresh" {
+				t.Fatalf("waiter on the replaced load got %q, want fresh", got)
+			}
+		default:
+			t.Fatal("waiter is still waiting on the replaced load")
+		}
 		close(release)
 		synctest.Wait()
-		if got := <-first; got != "fresh" {
-			t.Fatalf("waiter on the replaced load got %q, want fresh", got)
-		}
 		if value, _ := l.get(context.Background(), clock.now, testPolicy, load); value != "fresh" {
 			t.Fatalf("late answer of the replaced load was kept: %q", value)
 		}
