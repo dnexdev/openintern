@@ -8,9 +8,18 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request stops the run for the push before it. Runs on
+# main are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Four jobs side by side, so a run takes as long as its slowest job. Each
+# normally ends within half a minute; the timeout stops one that hangs.
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -36,11 +45,10 @@ jobs:
             exit 1
           fi
       - run: go vet ./...
-      - run: go test ./...
-      # Ingest makes honest requests only.
-      # Also part of go test ./...; run by name so a failure is easy to spot.
-      - name: Honest requests
-        run: go test -count=1 -run 'TestHonestRequests$' ./internal/fetch
+      # Every Go mutant in packages/proven/mutants.tsv must fail the tests of
+      # internal/proven. Only go test runs here, never bend.
+      - name: Go mutants the tests must catch
+        run: go run ./cmd/proofs -only go mutants
       - name: Build
         run: go build -o "$RUNNER_TEMP/openintern" ./cmd/openintern
       - run: '"$RUNNER_TEMP/openintern" validate-curated'
@@ -59,14 +67,42 @@ jobs:
           "$RUNNER_TEMP/openintern" validate-tokens "${CHANGED[@]}"
         shell: bash
 
-  # Bend proof gate, isolated: no token permissions, no secrets, no caches,
-  # no credentials left on disk. LAWS.bend must be proven by PROOF.bend, the
-  # vectors the Go port is tested against must match the Bend model, and every
-  # mutant in packages/proven/mutants.tsv (Bend and its Go equivalent) must be
-  # caught.
-  bend:
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.mod
+      - run: go test ./...
+      # Ingest makes honest requests only.
+      # Also part of go test ./...; run by name so a failure is easy to spot.
+      - name: Honest requests
+        run: go test -count=1 -run 'TestHonestRequests$' ./internal/fetch
+
+  # Bend proof gate, isolated: no token permissions, no secrets, no caches,
+  # no credentials left on disk. One runner each for:
+  #   proofs   LAWS.bend must be proven by PROOF.bend, and the vectors the Go
+  #            port is tested against must match the Bend model
+  #   mutants  every Bend mutant in packages/proven/mutants.tsv must make the
+  #            proofs fail (the Go half of the table runs in check)
+  bend:
+    name: bend ${{ matrix.gate }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - gate: proofs
+            args: check
+          - gate: mutants
+            args: -only bend mutants
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -88,18 +124,17 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP"
           echo "BEND_BIN=$RUNNER_TEMP/bend/bin/bend" >> "$GITHUB_ENV"
         shell: bash
+      # Only the gate, not all of openintern: with no cache, compiling the
+      # standard library's network and crypto packages took most of this job.
+      # -N -l skips optimizing: the gate starts bend and waits for it, so a
+      # quicker compile is worth more than a quicker gate.
       - name: Build
-        run: go build -o "$RUNNER_TEMP/openintern" ./cmd/openintern
+        run: go build -gcflags=all='-N -l' -o "$RUNNER_TEMP/proofs" ./cmd/proofs
       # The gate also forces these off for every bend it runs.
-      - name: Bend proofs
+      - name: Bend ${{ matrix.gate }}
         env:
           BEND_NO_TELEMETRY: "1"
           DO_NOT_TRACK: "1"
           BUN_ENABLE_CRASH_REPORTING: "0"
-        run: '"$RUNNER_TEMP/openintern" proofs check'
-      - name: Mutants the laws and tests must catch
-        env:
-          BEND_NO_TELEMETRY: "1"
-          DO_NOT_TRACK: "1"
-          BUN_ENABLE_CRASH_REPORTING: "0"
-        run: '"$RUNNER_TEMP/openintern" proofs mutants'
+          GATE_ARGS: ${{ matrix.args }}
+        run: '"$RUNNER_TEMP/proofs" $GATE_ARGS'
