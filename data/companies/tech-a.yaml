@@ -393,8 +393,8 @@ companies:
     website_url: https://supabase.com
   - name: Prisma
     slug: prisma
-    ats: greenhouse
-    board_token: prisma
+    ats: rippling
+    board_token: prisma-careers
     website_url: https://www.prisma.io
   - name: PostHog
     slug: posthog
