@@ -172,7 +172,13 @@ func fetchSmartRecruiters(ctx context.Context, token string) ([]model.Normalized
 
 	// List responses frequently omit jobAd.sections. Fetch public details so card
 	// excerpts and description-based classification are based on the real posting.
+	// A posting whose list title the classifier rejects keeps the list data
+	// only: one detail request each was most of this adapter's traffic, for
+	// descriptions nothing reads. Its id is the list uuid either way.
 	withDetails, err := MapConcurrent(ctx, all, 8, func(ctx context.Context, posting any) (any, error) {
+		if skipDetail(ctx, text(get(posting, "name"))) {
+			return posting, ctx.Err()
+		}
 		detail, err := getJSON(ctx, "https://api.smartrecruiters.com/v1/companies/"+encodeURIComponent(token)+"/postings/"+encodeURIComponent(jsString(get(posting, "id"))), fetch.Options{})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -260,7 +266,12 @@ func fetchRippling(ctx context.Context, token string) ([]model.NormalizedJob, er
 	if err != nil {
 		return nil, err
 	}
+	// As for SmartRecruiters: no detail request for a list title the
+	// classifier rejects.
 	withDesc, err := MapConcurrent(ctx, array(list), 8, func(ctx context.Context, j any) (any, error) {
+		if skipDetail(ctx, text(get(j, "name"))) {
+			return j, ctx.Err()
+		}
 		detail, err := getJSON(ctx, "https://api.rippling.com/platform/api/ats/v1/board/"+encodeURIComponent(token)+"/jobs/"+jsString(get(j, "uuid")), fetch.Options{})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -451,7 +462,7 @@ func fetchWorkday(ctx context.Context, token string) ([]model.NormalizedJob, err
 		// the detail request (one per posting, thousands on big boards) is
 		// skipped. Only the external id differs from a fetched detail, and no
 		// stored job can carry it: only classified jobs are stored.
-		if !allWorkdayDetails(ctx) && !classify.PassesInternshipTitleGate(textOr(get(p, "title"), "Untitled")) {
+		if !allDetails(ctx) && !classify.PassesInternshipTitleGate(textOr(get(p, "title"), "Untitled")) {
 			return fallback, nil
 		}
 		detail, err := workdayJSON(ctx, WorkdayDetailURL(board, pathStr), fetch.Options{})
