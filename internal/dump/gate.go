@@ -1,10 +1,13 @@
 package dump
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -27,6 +30,10 @@ type GateOptions struct {
 	// Approved reports whether data/expected-delta.json approves a scope
 	// ("total", "ats:<name>") today.
 	Approved func(scope string) bool
+	// Delisted is the delist list of the checkout this gate was built from;
+	// nil uses the one compiled into this binary. It is never taken from the
+	// dump under test: a dump cannot vouch for itself.
+	Delisted []registry.Delisted
 }
 
 // GateResult is what the dump gate found.
@@ -38,13 +45,15 @@ type GateResult struct {
 	Jobs     int
 }
 
-// Gate is scripts/dump-gate.mjs, the publish gate for the daily dump. It
-// holds the release when a file does not match MANIFEST.json, an apply URL
-// is not https or not on the allowlist (enforce mode), a delisted job is
-// present, or, against the previous release (prevDir, optional), the job
-// total moves more than 10%, an ATS drops more than 15% and more than 10
-// jobs, or an ATS with at least 5 jobs drops to zero, unless approved.
-// Unreadable or malformed files are errors, where the script crashed.
+// Gate is the publish gate for the daily dump. It holds the release when
+// MANIFEST.json is empty, does not list every file in the directory, lists a
+// file that is not there or does not match one; when an apply URL is not
+// https or not on the allowlist (enforce mode); when a job on this
+// checkout's delist list is in any file, or denylist.json does not name
+// exactly that list; or when, against the previous release (prevDir,
+// optional), the job total moves more than 10%, an ATS drops more than 15%
+// and more than 10 jobs, or an ATS with at least 5 jobs drops to zero,
+// unless approved. Unreadable or malformed files are errors.
 func Gate(newDir, prevDir string, opts GateOptions) (GateResult, error) {
 	res := GateResult{Enforce: opts.Enforce}
 	table := opts.Table
@@ -56,17 +65,38 @@ func Gate(newDir, prevDir string, opts GateOptions) (GateResult, error) {
 		approved = func(string) bool { return false }
 	}
 
-	// 1. Integrity.
+	// 1. Integrity: MANIFEST.json names every file that would be published,
+	// and each one matches it. Everything in the directory is uploaded, so a
+	// file the manifest leaves out would ship unchecked.
 	manifest, err := readJSON(filepath.Join(newDir, "MANIFEST.json"))
 	if err != nil {
 		return res, err
 	}
+	entries, err := os.ReadDir(newDir)
+	if err != nil {
+		return res, err
+	}
+	present := map[string]bool{}
+	for _, e := range entries {
+		present[e.Name()] = e.Type().IsRegular()
+	}
 	files, _ := get(manifest, "files").(jsjson.Object)
+	if len(files) == 0 {
+		res.Problems = append(res.Problems, "MANIFEST.json lists no files")
+	}
+	listed := map[string]bool{}
+	contents := map[string][]byte{}
 	for _, m := range files {
+		listed[m.Key] = true
+		if !present[m.Key] {
+			res.Problems = append(res.Problems, m.Key+": listed in MANIFEST.json and not a file of the dump")
+			continue
+		}
 		buf, err := os.ReadFile(filepath.Join(newDir, m.Key))
 		if err != nil {
 			return res, err
 		}
+		contents[m.Key] = buf
 		sum := sha256.Sum256(buf)
 		entry, _ := m.Value.(jsjson.Object)
 		want, _ := get(entry, "sha256").(string)
@@ -75,19 +105,63 @@ func Gate(newDir, prevDir string, opts GateOptions) (GateResult, error) {
 			res.Problems = append(res.Problems, m.Key+": does not match MANIFEST.json")
 		}
 	}
+	for _, e := range entries {
+		if name := e.Name(); name != "MANIFEST.json" && !listed[name] {
+			res.Problems = append(res.Problems, name+": not listed in MANIFEST.json")
+		}
+	}
 
-	// 2. Every apply link is https and on the allowlist built into this binary.
-	dump, err := readJSON(filepath.Join(newDir, "jobs.json"))
-	if err != nil {
-		return res, err
+	// 2. Delistings, from the list this gate was built with. denylist.json
+	// must tell mirrors exactly that list, and none of its jobs may be in
+	// any file.
+	delisted := opts.Delisted
+	if delisted == nil {
+		delisted = registry.DelistedJobs()
+	}
+	deny := map[string]bool{}
+	for _, d := range delisted {
+		deny[strings.ToLower(strings.TrimSpace(d.ID))] = true
 	}
 	denyFile, err := readJSON(filepath.Join(newDir, "denylist.json"))
 	if err != nil {
 		return res, err
 	}
-	deny := map[string]bool{}
+	named := map[string]bool{}
 	for _, j := range list(get(denyFile, "jobs")) {
-		deny[strings.ToLower(str(get(j, "id")))] = true
+		id := strings.ToLower(str(get(j, "id")))
+		named[id] = true
+		if !deny[id] {
+			res.Problems = append(res.Problems, "denylist.json names "+id+", which this checkout does not delist")
+		}
+	}
+	for _, d := range delisted {
+		if id := strings.ToLower(strings.TrimSpace(d.ID)); !named[id] {
+			res.Problems = append(res.Problems, "denylist.json does not name delisted job "+id)
+		}
+	}
+	for _, m := range files {
+		// jobs.json is checked job by job below.
+		if m.Key == "jobs.json" || m.Key == "denylist.json" || contents[m.Key] == nil {
+			continue
+		}
+		text := contents[m.Key]
+		if strings.HasSuffix(m.Key, ".gz") {
+			if zr, err := gzip.NewReader(bytes.NewReader(text)); err == nil {
+				text, _ = io.ReadAll(zr)
+			}
+		}
+		text = bytes.ToLower(text)
+		for _, d := range delisted {
+			if id := strings.ToLower(strings.TrimSpace(d.ID)); id != "" && bytes.Contains(text, []byte(id)) {
+				res.Problems = append(res.Problems, "delisted job "+id+" is in "+m.Key)
+			}
+		}
+	}
+
+	// 3. Every apply link is https and on the allowlist built into this binary.
+	dump, err := readJSON(filepath.Join(newDir, "jobs.json"))
+	if err != nil {
+		return res, err
 	}
 	jobs := list(get(dump, "jobs"))
 	res.Jobs = len(jobs)
@@ -105,7 +179,7 @@ func Gate(newDir, prevDir string, opts GateOptions) (GateResult, error) {
 		}
 	}
 
-	// 3. Circuit breaker against the previous release.
+	// 4. Circuit breaker against the previous release.
 	if prevDir == "" {
 		return res, nil
 	}

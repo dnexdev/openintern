@@ -18,6 +18,7 @@ import (
 
 	"github.com/dnexdev/openintern/internal/model"
 	"github.com/dnexdev/openintern/internal/proven"
+	"github.com/dnexdev/openintern/internal/registry"
 )
 
 // liveWorld is everything a store reads from outside: the dump, the kill
@@ -79,7 +80,7 @@ func referenceLiveJobs(s *Store, ctx context.Context) ([]model.DumpJob, *model.J
 	now := s.now()
 	jobs := make([]model.DumpJob, 0, len(dump.Jobs))
 	for _, job := range dump.Jobs {
-		if s.publishable(job, ks) && s.isPublic(job, now) {
+		if s.publishable(job, ks, s.applyURLAllowed) && s.isPublic(job, now) {
 			jobs = append(jobs, job)
 		}
 	}
@@ -426,6 +427,9 @@ func TestLiveSetMatchesUnsharedPath(t *testing.T) {
 			if before != nil && store.liveCache.Load() == before {
 				shared++
 			}
+			if c := store.liveCache.Load(); c != nil && c.until-c.from > liveSetMaxAge.Milliseconds() {
+				t.Fatalf("%s: a set may be shared for %d ms", where, c.until-c.from)
+			}
 		}
 	}
 	// The comparison means little unless requests did share a set.
@@ -678,10 +682,10 @@ func TestStaleJobLeavesOnNextRequest(t *testing.T) {
 				continue
 			}
 			checks := seenBy(store, test.job)
-			world.at(test.end.Add(-time.Minute))
+			world.at(test.end.Add(-liveSetMaxAge / 2))
 			for warm, check := range checks {
 				if warm != "status" && warm != "stats" && !check() {
-					t.Fatalf("%s: %s does not show the job a minute before its deadline", test.job.Company.Slug, warm)
+					t.Fatalf("%s: %s does not show the job shortly before its deadline", test.job.Company.Slug, warm)
 				}
 			}
 			shared := store.liveCache.Load()
@@ -739,6 +743,29 @@ func TestNewDumpAndEditedKillSetTakeEffectOnNextRequest(t *testing.T) {
 		t.Fatalf("first request after the new dump shows %q", got)
 	}
 
+	// A dump that is loaded again well inside a set's lifetime.
+	quick := NewStore(Options{
+		DumpSource:  "http://state.invalid/jobs.json",
+		HTTPClient:  &http.Client{Transport: world},
+		Now:         func() time.Time { return time.UnixMilli(world.ms.Load()).UTC() },
+		DumpRefresh: time.Second,
+	})
+	board := func() int {
+		page, err := quick.Query(ctx, FamilyQuery{Limit: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page.Total
+	}
+	if board() != 1 || board() != 1 {
+		t.Fatal("one job should be on the board")
+	}
+	world.set(&model.JobsDump{GeneratedAt: stamp(liveBase), Count: 2, Jobs: []model.DumpJob{gone, kept}}, `{}`)
+	world.ms.Add(1000)
+	if got := board(); got != 2 {
+		t.Fatalf("first request after a dump reloaded within the minute shows %d jobs", got)
+	}
+
 	ks, err := store.RefreshKillSwitch(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -746,6 +773,100 @@ func TestNewDumpAndEditedKillSetTakeEffectOnNextRequest(t *testing.T) {
 	ks.Companies["kept"] = struct{}{}
 	if got := ids(); got != "" {
 		t.Fatalf("first request after the kill set was edited shows %q", got)
+	}
+}
+
+// With the dump, the kill switch, the mode and every deadline unchanged, a
+// set is still dropped once it is a minute old, and the rebuilt one gives the
+// same answers.
+func TestLiveSetIsRebuiltAfterAMinute(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("OPENINTERN_APPLY_HOSTS", "off")
+	rng := rand.New(rand.NewSource(11))
+	dump := randomDump(rng)
+	world := &liveWorld{}
+	world.set(dump, `{"companies":["figma"]}`)
+	// Off the grid of deadlines the random jobs have.
+	now := liveBase.Add(time.Hour)
+	world.at(now)
+	store := world.store()
+	queries := []FamilyQuery{{Limit: 27}, {Limit: 100, Sort: SortPrestige}, {Limit: 27, Sort: SortPosted, Query: "int"}}
+	answers := func() string {
+		var out []any
+		for _, q := range queries {
+			page, err := store.Query(ctx, q)
+			out = append(out, page, err)
+		}
+		options, _, err := store.CompanyOptions(ctx)
+		status, err2 := store.DumpStatus(ctx)
+		sitemap, err3 := store.SitemapEntries(ctx, -1)
+		return asJSON(t, append(out, options, err, status, err2, sitemap, err3)...)
+	}
+	if liveSetMaxAge != time.Minute {
+		t.Fatalf("a set may be shared for %s; the limit is one minute", liveSetMaxAge)
+	}
+	want := answers()
+	loadedDump, built := store.liveCache.Load().dump, 1
+	for range 5 {
+		set := store.liveCache.Load()
+		for _, age := range []time.Duration{time.Millisecond, 30 * time.Second, liveSetMaxAge} {
+			world.at(now.Add(age))
+			if got := answers(); got != want {
+				t.Fatalf("answers changed %s into a set's life", age)
+			}
+			if store.liveCache.Load() != set {
+				t.Fatalf("the set was rebuilt after %s, before its minute was over", age)
+			}
+		}
+		now = now.Add(liveSetMaxAge + time.Millisecond)
+		world.at(now)
+		if got := answers(); got != want {
+			t.Fatalf("answers changed across the rebuild\n got %s\nwant %s", got, want)
+		}
+		next := store.liveCache.Load()
+		if next == set {
+			t.Fatal("the set is still shared a millisecond past its minute")
+		}
+		if next.dump != loadedDump || next.from != now.UnixMilli() {
+			t.Fatalf("rebuilt from another dump or clock: from %d at %d", next.from, now.UnixMilli())
+		}
+		built++
+	}
+	if built != 6 {
+		t.Fatalf("%d builds", built)
+	}
+}
+
+// A set is built under the one mode it is handed, whatever the environment
+// says while it is being built.
+func TestBuildAsksTheGateInTheModeItWasGiven(t *testing.T) {
+	offList := liveTestJob("aaaaaaaa-0000-4000-8000-000000000001", "stripe", "https://evil.example/apply", liveBase)
+	onList := liveTestJob("bbbbbbbb-0000-4000-8000-000000000002", "stripe", "https://stripe.com/jobs/listing/1", liveBase)
+	dump := &model.JobsDump{GeneratedAt: stamp(liveBase), Count: 2, Jobs: []model.DumpJob{offList, onList}}
+	store := NewStore(Options{DumpSource: "unused"})
+	for _, test := range []struct {
+		environment string
+		mode        registry.ApplyHostMode
+		want        int
+	}{
+		{"off", registry.ApplyHostsEnforce, 1},
+		{"enforce", registry.ApplyHostsOff, 2},
+		{"enforce", registry.ApplyHostsWarn, 2},
+		{"off", registry.ApplyHostsOff, 2},
+		{"enforce", registry.ApplyHostsEnforce, 1},
+	} {
+		t.Setenv("OPENINTERN_APPLY_HOSTS", test.environment)
+		set := store.buildLive(dump, emptyKillSwitch(), test.mode, liveBase)
+		if len(set.jobs) != test.want || set.mode != test.mode {
+			t.Errorf("environment %q, built as %q: %d jobs filed under %q, want %d", test.environment, test.mode, len(set.jobs), set.mode, test.want)
+		}
+	}
+
+	// A replaced gate is asked as it is.
+	asked := 0
+	replaced := NewStore(Options{DumpSource: "unused", ApplyURLAllowed: func(string, string) bool { asked++; return false }})
+	if set := replaced.buildLive(dump, emptyKillSwitch(), registry.ApplyHostsOff, liveBase); len(set.jobs) != 0 || asked != 2 {
+		t.Fatalf("replaced gate: %d jobs, asked %d times", len(set.jobs), asked)
 	}
 }
 
@@ -820,6 +941,20 @@ func TestLiveSetNotSharedWhenItCannotBeTrusted(t *testing.T) {
 	world.at(liveBase)
 	if status, _ := store.DumpStatus(ctx); status.ActiveJobs != 1 {
 		t.Fatal("the empty set from an out-of-range clock was kept")
+	}
+
+	// The same within one set's lifetime: a job first seen at the epoch, the
+	// clock one millisecond before it and then one after.
+	early := liveTestJob("cccccccc-0000-4000-8000-000000000003", "early", "https://early.example/apply", time.UnixMilli(0), model.TermYear{Term: "summer", Year: 2028})
+	world.set(&model.JobsDump{GeneratedAt: stamp(liveBase), Count: 1, Jobs: []model.DumpJob{early}}, `{}`)
+	world.at(time.UnixMilli(-1))
+	store = world.store()
+	if status, err := store.DumpStatus(ctx); err != nil || status.ActiveJobs != 0 {
+		t.Fatalf("a millisecond before 1970: %+v, %v", status, err)
+	}
+	world.at(time.UnixMilli(1))
+	if status, _ := store.DumpStatus(ctx); status.ActiveJobs != 1 {
+		t.Fatal("the empty set from a millisecond before 1970 was kept")
 	}
 }
 

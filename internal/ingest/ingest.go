@@ -234,9 +234,14 @@ type Options struct {
 	CompanyLog io.Writer
 }
 
-// SyncRegistry is syncRegistryIntoState: registry companies become company
-// records (new slugs get ids), and active companies no longer in the
-// registry go inactive with their jobs. It returns those orphans' slugs.
+// SyncRegistry copies the registry into the state: registry companies become
+// company records (new slugs get ids), and active companies no longer in the
+// registry go inactive. It returns those orphans' slugs.
+//
+// The active jobs of a company that is gone from the registry or has
+// `active: false` there are retired in the same call: a person switched the
+// company off. Auto-disable is not that switch. It is worked out from the run
+// history, never written to `active`, and a company it skips keeps its jobs.
 func SyncRegistry(st *state.State, reg *registry.Registry, now time.Time, newID func() string) []string {
 	ts := state.PgTimestamp(now.UnixMilli())
 	existing := map[string]*state.Company{}
@@ -262,14 +267,24 @@ func SyncRegistry(st *state.State, reg *registry.Registry, now time.Time, newID 
 		st.Companies[next.ID] = next
 	}
 	var orphans []string
+	off := map[string]bool{} // ids of companies whose jobs go now
 	for _, c := range sortedCompanies(st) {
-		if truthy(c.Value("active")) && !inRegistry[c.Slug] {
+		switch {
+		case truthy(c.Value("active")) && !inRegistry[c.Slug]:
 			c.SetActive(false, ts)
 			orphans = append(orphans, c.Slug)
-			for _, j := range st.Jobs {
-				if j.CompanyID == c.ID && truthy(j.Value("is_active")) {
-					j.Deactivate(ts)
-				}
+			off[c.ID] = true
+		case inRegistry[c.Slug] && !truthy(c.Value("active")):
+			// Switched off in YAML. The company is not fetched any more, so
+			// nothing else would retire its jobs before the last-seen sweep,
+			// two weeks later.
+			off[c.ID] = true
+		}
+	}
+	if len(off) > 0 {
+		for _, j := range st.Jobs {
+			if off[j.CompanyID] && truthy(j.Value("is_active")) {
+				j.Deactivate(ts)
 			}
 		}
 	}

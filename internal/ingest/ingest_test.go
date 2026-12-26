@@ -7,13 +7,16 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/dnexdev/openintern/internal/dump"
 	"github.com/dnexdev/openintern/internal/fetch"
 	"github.com/dnexdev/openintern/internal/model"
 	"github.com/dnexdev/openintern/internal/proven"
+	"github.com/dnexdev/openintern/internal/registry"
 	"github.com/dnexdev/openintern/internal/state"
 )
 
@@ -328,5 +331,157 @@ func TestIngestStateRoundTrip(t *testing.T) {
 	healthJSON, _ := os.ReadFile(filepath.Join(out, "health.json"))
 	if n := strings.Count(string(healthJSON), `"zero_match":`); n != 3 {
 		t.Errorf("health lists %d runs, want 3", n)
+	}
+}
+
+// switchRegistry is a two-company registry; alphaActive is alpha's `active`.
+func switchRegistry(t *testing.T, alphaActive bool) *registry.Registry {
+	t.Helper()
+	company := func(slug string, active bool) string {
+		return "  - name: " + slug + "\n    slug: " + slug + "\n    ats: greenhouse\n    board_token: " + slug +
+			"\n    careers_url: https://" + slug + ".example/careers\n    website_url: https://" + slug + ".example\n    active: " +
+			map[bool]string{true: "true", false: "false"}[active] + "\n"
+	}
+	reg, err := registry.Load(fstest.MapFS{
+		registry.CompaniesDir + "/test.yaml": {Data: []byte("companies:\n" + company("alpha", alphaActive) + company("beta", true))},
+		registry.Tier1Path:                   {Data: []byte("slugs:\n  - beta\n")},
+		registry.ApplyHostsPath:              {Data: nil},
+		registry.CompanyAliasesPath:          {Data: nil},
+		registry.JobAliasesPath:              {Data: nil},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reg
+}
+
+// switchFetcher counts fetches per board; boards are fetched side by side.
+func switchFetcher(fetched map[string]int, failing map[string]bool) Fetcher {
+	var mu sync.Mutex
+	return func(_ context.Context, _, token string) ([]model.NormalizedJob, error) {
+		mu.Lock()
+		fetched[token]++
+		fail := failing[token]
+		mu.Unlock()
+		if fail {
+			return nil, fetch.NewFailure(fetch.KindNotFound, "HTTP 404", 404)
+		}
+		return []model.NormalizedJob{{ExternalID: "1", Title: "Software Engineer Intern (Summer 2027)",
+			ApplyURL: "https://job-boards.greenhouse.io/" + token + "/jobs/1", Description: "Software engineering internship, React."}}, nil
+	}
+}
+
+func activeJobsOf(st *state.State, slug string) (active []*state.Job, all int) {
+	for _, j := range st.Jobs {
+		if c := st.Companies[j.CompanyID]; c != nil && c.Slug == slug {
+			all++
+			if j.IsActive {
+				active = append(active, j)
+			}
+		}
+	}
+	return active, all
+}
+
+// `active: false` in the registry retires the company's jobs in the run that
+// first sees it, as removing the entry does: not two weeks later through the
+// last-seen sweep. Switching it back on brings the same job back.
+func TestInactiveCompanyRetiresItsJobsInTheNextRun(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	day := 24 * time.Hour
+	fetched := map[string]int{}
+	fetcher := switchFetcher(fetched, nil)
+	st := state.New()
+
+	if _, err := Run(ctx, st, Options{Fetch: fetcher, Now: t0, Registry: switchRegistry(t, true)}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := activeJobsOf(st, "alpha")
+	if other, _ := activeJobsOf(st, "beta"); len(before) != 1 || len(other) != 1 {
+		t.Fatalf("day 1: alpha %d, beta %d active jobs, want 1 and 1", len(before), len(other))
+	}
+	id, firstSeen := before[0].ID, before[0].FirstSeenAt
+
+	// A person sets alpha to active: false.
+	sum, err := Run(ctx, st, Options{Fetch: fetcher, Now: t0.Add(day), Registry: switchRegistry(t, false)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active, all := activeJobsOf(st, "alpha"); len(active) != 0 || all != 1 {
+		t.Fatalf("the run after active: false leaves alpha %d active of %d jobs, want 0 of 1 (retired, not deleted)", len(active), all)
+	}
+	if active, _ := activeJobsOf(st, "beta"); len(active) != 1 {
+		t.Fatalf("beta lost its job: %d active", len(active))
+	}
+	if fetched["alpha"] != 1 || fetched["beta"] != 2 {
+		t.Errorf("fetches alpha %d, beta %d: an inactive company is not fetched", fetched["alpha"], fetched["beta"])
+	}
+	if len(sum.Failures) != 0 {
+		t.Errorf("failures: %+v", sum.Failures)
+	}
+	out := t.TempDir()
+	if res, err := dump.FromState(st, out, t0.Add(day), dump.Options{}); err != nil || res.Count != 1 {
+		t.Fatalf("the next dump holds %d jobs (%v), want beta's one", res.Count, err)
+	}
+	jobs, _ := os.ReadFile(filepath.Join(out, "jobs.json"))
+	if strings.Contains(string(jobs), id) {
+		t.Error("the next dump still carries alpha's job")
+	}
+
+	// Running again changes nothing more.
+	updated := st.Jobs[id].UpdatedAt
+	if _, err := Run(ctx, st, Options{Fetch: fetcher, Now: t0.Add(2 * day), Registry: switchRegistry(t, false)}); err != nil {
+		t.Fatal(err)
+	}
+	if st.Jobs[id].IsActive || st.Jobs[id].UpdatedAt != updated {
+		t.Error("a second run touched the retired job")
+	}
+
+	// Switched back on: the same job, with its first sighting, is live again.
+	if _, err := Run(ctx, st, Options{Fetch: fetcher, Now: t0.Add(3 * day), Registry: switchRegistry(t, true)}); err != nil {
+		t.Fatal(err)
+	}
+	if active, all := activeJobsOf(st, "alpha"); len(active) != 1 || all != 1 || active[0].ID != id || active[0].FirstSeenAt != firstSeen {
+		t.Fatalf("after active: true again: %d active of %d jobs", len(active), all)
+	}
+}
+
+// Auto-disable after repeated failures is not `active: false`: it is never
+// written to the company, and a company it skips keeps its jobs.
+func TestAutoDisabledCompanyKeepsItsJobs(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	day := 24 * time.Hour
+	fetched := map[string]int{}
+	failing := map[string]bool{}
+	fetcher := switchFetcher(fetched, failing)
+	reg := switchRegistry(t, true)
+	st := state.New()
+	if _, err := Run(ctx, st, Options{Fetch: fetcher, Now: t0, Registry: reg}); err != nil {
+		t.Fatal(err)
+	}
+
+	failing["alpha"] = true
+	var last Summary
+	for i := 1; i <= ConsecutiveFailureLimit+2; i++ {
+		var err error
+		if last, err = Run(ctx, st, Options{Fetch: fetcher, Now: t0.Add(time.Duration(i) * day), Registry: reg}); err != nil {
+			t.Fatal(err)
+		}
+		if active, _ := activeJobsOf(st, "alpha"); len(active) != 1 {
+			t.Fatalf("failing day %d: alpha has %d active jobs, want 1", i, len(active))
+		}
+	}
+	if len(last.AutoDisabledSkipped) != 1 || last.AutoDisabledSkipped[0] != "alpha" {
+		t.Fatalf("alpha was not auto-disabled: skipped %v", last.AutoDisabledSkipped)
+	}
+	if fetched["alpha"] != 1+ConsecutiveFailureLimit {
+		t.Errorf("alpha fetched %d times, want %d: the disabled company was still fetched", fetched["alpha"], 1+ConsecutiveFailureLimit)
+	}
+	for _, c := range st.Companies {
+		if c.Slug == "alpha" && !c.Active {
+			t.Error("auto-disable was written to the company's active flag")
+		}
 	}
 }
