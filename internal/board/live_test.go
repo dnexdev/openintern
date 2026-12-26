@@ -68,7 +68,10 @@ func (w *liveWorld) store() *Store {
 // filters the whole dump, sorts the matches and groups them again.
 
 func referenceLiveJobs(s *Store, ctx context.Context) ([]model.DumpJob, *model.JobsDump, error) {
-	ks := s.RefreshKillSwitch(ctx)
+	ks, err := s.RefreshKillSwitch(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 	dump, err := s.jobsDump(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -255,7 +258,8 @@ func randomDump(rng *rand.Rand) *model.JobsDump {
 }
 
 func randomKill(rng *rand.Rand, dump *model.JobsDump) string {
-	var jobs, companies, hosts []string
+	// Empty lists, not null: the parser refuses null for a list.
+	jobs, companies, hosts := []string{}, []string{}, []string{}
 	for _, job := range dump.Jobs {
 		if rng.Intn(8) == 0 {
 			jobs = append(jobs, strings.ToUpper(job.ID))
@@ -735,7 +739,11 @@ func TestNewDumpAndEditedKillSetTakeEffectOnNextRequest(t *testing.T) {
 		t.Fatalf("first request after the new dump shows %q", got)
 	}
 
-	store.RefreshKillSwitch(ctx).Companies["kept"] = struct{}{}
+	ks, err := store.RefreshKillSwitch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks.Companies["kept"] = struct{}{}
 	if got := ids(); got != "" {
 		t.Fatalf("first request after the kill set was edited shows %q", got)
 	}
