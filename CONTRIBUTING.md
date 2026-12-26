@@ -61,6 +61,8 @@ To add or remove a slug:
 
 Highlighting only appears when that company has active internships in the corpus.
 
+Undecided: whether a Tier 1 company with no working board stays on the list. Six do today (`groq`, `mistral`, `two-sigma`, `hrt`, `netflix`, `uber`): they are `active: false` in the registry because their board tokens answered 404 when last probed (2026-10-24).
+
 ## Ingest triage
 
 When listings look stale or a company is missing jobs:
@@ -96,7 +98,7 @@ the source, never a workaround.
 | `citadel` | `open-opportunities` | manual capture (`data/manual/citadel.json`) | CDN refuses automated clients |
 | `citadel_securities` | `open-opportunities` | manual capture | Same |
 | `tesla` | `careers` | manual capture (`data/manual/tesla.json`) | Careers API refuses automated clients |
-| `bytedance` | `en` | `jobs.bytedance.com/.../supplier/search/job/posts` | Campus facet (`recruitment_id=2`); honest-request test in shadow, see the plan |
+| `bytedance` | `en` | `jobs.bytedance.com/.../supplier/search/job/posts` | Campus facet (`recruitment_id=2`); honest-request test in shadow (`OPENINTERN_SHADOW_HONEST=1`, see `internal/ats/bytedance.go`) |
 | `tiktok` | `tiktok` | `api.lifeattiktok.com/.../supplier/search/job/posts` | Same protocol; apply links on `lifeattiktok.com/search/{id}` |
 | `phenom` | `amd` | `careers.{token}.com/api/jobs` | Phenom JSON (AMD, etc.) |
 | `avature` | `bloomberg` | `{token}.avature.net/careers/SearchJobs/` | HTML parse |
@@ -110,6 +112,8 @@ the source, never a workaround.
 Manual captures are described in [`data/manual/README.md`](data/manual/README.md):
 save the public page in a normal browser, run `go run ./cmd/openintern manual-capture`,
 commit the normalized JSON. Captures older than 14 days are not published.
+No capture has been committed yet for Tesla, Citadel or Citadel Securities,
+so none of the three publishes anything.
 
 A refusal (401/403), throttling (429 after retries) or any other non-2xx fails
 that company's run, so it never looks like an empty board. Failed runs retire

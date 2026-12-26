@@ -11,7 +11,13 @@ import (
 	"github.com/dnexdev/openintern/internal/proven"
 )
 
-const apiCacheControl = "public, s-maxage=3600, stale-while-revalidate=86400"
+// apiCacheControl is sent with every answer that carries listings. The CDN
+// may keep such an answer for one minute and must not serve it after that:
+// RUNBOOK.md counts this minute in the time a removal takes to reach the API.
+// A stale-while-revalidate window would let a removed listing be served once
+// more per URL long after the minute, and for the whole window when the
+// refresh fails, as it does in maintenance mode.
+const apiCacheControl = "public, s-maxage=60"
 
 var apiRoleSet = stringSet(board.RoleOptions)
 var apiRegionSet = stringSet(board.RegionOptions)
