@@ -288,7 +288,8 @@ companies:
     ats: ashby
     board_token: raycast
     website_url: https://www.raycast.com
-    active: true
+    # 2026-12-25: Ashby board removed; raycast.com/careers has no open positions and takes applications by email
+    active: false
   - name: Warp
     slug: warp
     ats: ashby
