@@ -22,6 +22,9 @@ func parityHandler(t *testing.T, mutate func(*board.Options)) http.Handler {
 		DumpSource:   filepath.Join("testdata", "jobs.json"),
 		HealthSource: filepath.Join("testdata", "missing-health.json"),
 		Now:          func() time.Time { return parityNow },
+		// The golden files were recorded with none of these jobs delisted.
+		// Asking the live list would turn them red the day one is taken down.
+		IsDelisted: func(string) bool { return false },
 	}
 	if mutate != nil {
 		mutate(&options)

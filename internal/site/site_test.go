@@ -31,6 +31,11 @@ func newServer(t *testing.T, dump string, now time.Time, opts board.Options) *ht
 	opts.HealthSource = dump + ".missing-health.json"
 	opts.KillSwitchSource = dump + ".missing-kill-switch.json"
 	opts.Now = func() time.Time { return now }
+	if opts.IsDelisted == nil {
+		// The fixture's jobs as they were recorded, whatever has been taken
+		// down since: the live delist list is not part of these tests.
+		opts.IsDelisted = func(string) bool { return false }
+	}
 	store := board.NewStore(opts)
 	mux := http.NewServeMux()
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServerFS(Static())))
