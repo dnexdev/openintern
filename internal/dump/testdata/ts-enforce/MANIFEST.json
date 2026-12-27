@@ -1,6 +1,6 @@
 {
   "generatedAt": "2026-11-14T12:00:00.000Z",
-  "jobs": 1280,
+  "jobs": 1267,
   "companies": 183,
   "byAts": {
     "greenhouse": 317,
@@ -10,7 +10,7 @@
     "bytedance": 126,
     "tiktok": 306,
     "lever": 34,
-    "eightfold": 38,
+    "eightfold": 25,
     "google": 6,
     "deshaw": 4,
     "citadel": 15,
@@ -24,8 +24,8 @@
       "bytes": 423
     },
     "companies.json": {
-      "sha256": "24ce36a54ccaf587e0606e4097bc686f157257abad71405d57ce9f12b6546fd5",
-      "bytes": 54257
+      "sha256": "5601aea667d74344095641d9536abef5a4c07ed5dcc2d02499c8ac1d26ca0639",
+      "bytes": 54256
     },
     "denylist.json": {
       "sha256": "de999d6a56913f1380fbfb17bc19bfc0c918fed693049d66e37fe7a41a3cccab",
@@ -36,20 +36,20 @@
       "bytes": 54866
     },
     "jobs.csv": {
-      "sha256": "fce9cc61cb5efb0aeae30ea329a44b85234aa9883e7eea7e21fe42f0c5a1bf9a",
-      "bytes": 1001125
+      "sha256": "0c69270c1d618859a46d2416329ee3108c67641f4a717e678f7243ee8031866b",
+      "bytes": 995125
     },
     "jobs.csv.gz": {
-      "sha256": "7f201128dd00689174078258a3652c2689c409373c6a914521e56c77b53ead20",
-      "bytes": 307435
+      "sha256": "43bbd1010c3f1414d8c569c68a19e7413a81df1308ac07cfc26f100eab97c4cb",
+      "bytes": 305745
     },
     "jobs.json": {
-      "sha256": "876e5920b6654e8505a768a7e9a85521e406a0bf196489ea761b969fce169243",
-      "bytes": 1904298
+      "sha256": "a98365bea5af7279849a08292af1c493d4a757bc008abfaf2cbc5d5e258bd5d0",
+      "bytes": 1889255
     },
     "jobs.json.gz": {
-      "sha256": "566d5f106718af04ba53dcac536d9720869e8c2a6cf4a18e3aa01c82b334fb60",
-      "bytes": 374326
+      "sha256": "479550734b9941f044a0bddb5a93c415deaf5e30ad8ea23af49ad3f8bba2b847",
+      "bytes": 371705
     }
   }
 }

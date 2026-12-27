@@ -9,6 +9,7 @@ import (
 
 	"github.com/dnexdev/openintern/internal/board"
 	"github.com/dnexdev/openintern/internal/jobslug"
+	"github.com/dnexdev/openintern/internal/registry"
 )
 
 func TestInitials(t *testing.T) {
@@ -65,7 +66,7 @@ func TestPagesShowCompanyMarks(t *testing.T) {
 	if n := strings.Count(home.body, `<li class="row-compact">`); n == 0 || len(logoImg.FindAllString(home.body, -1))+len(initialsTag.FindAllString(home.body, -1)) != n {
 		t.Errorf("home: %d preview rows without one mark each", n)
 	}
-	detail := get(t, srv, jobslug.JobPath(jobs[0].Company.Slug, jobs[0].Title, jobs[0].ID))
+	detail := get(t, srv, jobslug.JobPath(registry.CanonicalCompanySlug(jobs[0].Company.Slug), jobs[0].Title, jobs[0].ID))
 	if !strings.Contains(detail.body, `<p class="record-company"><img class="mark"`) && !strings.Contains(detail.body, `<p class="record-company"><span class="mark mark-initials"`) {
 		t.Errorf("job detail has no company mark")
 	}

@@ -103,7 +103,7 @@ the source, never a workaround.
 | `phenom` | `amd` | `careers.{token}.com/api/jobs` | Phenom JSON (AMD, etc.) |
 | `avature` | `bloomberg` | `{token}.avature.net/careers/SearchJobs/` | HTML parse |
 | `icims` | `careers-sig` | `{token}.icims.com/jobs/search` | HTML parse |
-| `eightfold` | `microsoft` or `microsoft\|ai` | PCSX search on apply.careers.microsoft.com | AI filter for microsoft-ai |
+| `eightfold` | `microsoft` or `microsoft\|ai` | PCSX search on apply.careers.microsoft.com | `microsoft` lists every posting; `microsoft\|ai` only the AI titles among them |
 | `google` | `google` / `deepmind` | Google careers applications HTML | Company filter for DeepMind |
 | `ibm` | `ibmglobal` | IBM Avature SearchJobs | Same Avature parser |
 | `deshaw` | `internships` | `deshaw.com/careers/internships` `__NEXT_DATA__` | Internship roles |
