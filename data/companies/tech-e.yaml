@@ -36,10 +36,3 @@ companies:
     careers_url: https://careers.microsoft.com
     website_url: https://www.microsoft.com
     active: true
-  - name: Microsoft AI
-    slug: microsoft-ai
-    ats: eightfold
-    board_token: "microsoft|ai"
-    careers_url: https://careers.microsoft.com
-    website_url: https://www.microsoft.com
-    active: true
