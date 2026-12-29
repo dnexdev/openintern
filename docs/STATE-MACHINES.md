@@ -95,10 +95,7 @@ job no run has seen for 14 days.
 ### Concurrency / retries
 
 Ingest fetches companies in chunks of 8 (`Concurrency`) with a wait-group;
-state upserts run **sequentially** after each chunk completes. Workday
-companies are the exception: they are read from the start of the run, 8 at a
-time beside the chunks (`readAhead`), because one of their boards can wait
-minutes on a 429; their results are applied in their chunk's turn. No shared
+state upserts run **sequentially** after each chunk completes. No shared
 mutable job map is written from goroutines. HTTP fetch retries (3 attempts,
 backoff on 429/5xx/network) stay inside one company's fetch and do not
 interleave state writes.

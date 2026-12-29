@@ -44,11 +44,6 @@ const OutageGapDays = 2
 // Concurrency is how many companies are fetched at once.
 const Concurrency = 8
 
-// WorkdayConcurrency is how many Workday companies are read at once, beside
-// the others (readAhead). Their requests still go out one at a time
-// (internal/ats/workday_gate.go).
-const WorkdayConcurrency = 8
-
 // ManualATS are sources read from committed manual captures
 // (data/manual/<ats>.json); they are never auto-disabled.
 var ManualATS = map[string]bool{"tesla": true, "citadel": true, "citadel_securities": true}
@@ -390,59 +385,6 @@ type fetched struct {
 	err     error
 }
 
-// aheadRead is a company whose boards are read before its chunk's turn.
-type aheadRead struct {
-	known *model.KnownPostings
-	res   fetched // set once done is closed
-	done  chan struct{}
-}
-
-// readAhead starts reading the Workday companies, WorkdayConcurrency at a
-// time in the order given, and returns them by company id. A Workday board
-// can wait minutes for its next answer; in the chunks that would hold up
-// everything after it, and only the Workday boards of the same chunk could be
-// read in the meantime. The results are applied in the chunks like any
-// other's, so the order of reading does not reach the state.
-//
-// stop ends the reads still running and returns when they have.
-func readAhead(ctx context.Context, companies []*state.Company, known func(*state.Company) *model.KnownPostings,
-	read func(context.Context, *state.Company, *model.KnownPostings) fetched) (ahead map[string]*aheadRead, stop func()) {
-	ahead = map[string]*aheadRead{}
-	var queue []*state.Company
-	for _, c := range companies {
-		if c.ATS == "workday" {
-			queue = append(queue, c)
-			// Worked out here, not in the goroutines: applying a chunk
-			// changes the job lists this reads.
-			ahead[c.ID] = &aheadRead{known: known(c), done: make(chan struct{})}
-		}
-	}
-	next := make(chan *state.Company, len(queue))
-	for _, c := range queue {
-		next <- c
-	}
-	close(next)
-	ctx, cancel := context.WithCancel(ctx)
-	var wg sync.WaitGroup
-	for range min(WorkdayConcurrency, len(queue)) {
-		wg.Go(func() {
-			for c := range next {
-				a := ahead[c.ID]
-				if ctx.Err() != nil {
-					a.res = fetched{err: ctx.Err()}
-				} else {
-					a.res = read(ctx, c, a.known)
-				}
-				close(a.done)
-			}
-		})
-	}
-	return ahead, func() {
-		cancel()
-		wg.Wait()
-	}
-}
-
 // Run is runIngestFiles: one ingest over st, changed in place. It fails
 // only where the TypeScript threw (a stored date that is not a date); a
 // failed board is a failed run in the summary.
@@ -534,49 +476,38 @@ func Run(ctx context.Context, st *state.State, opts Options) (Summary, error) {
 	check := reg.CheckApplyURL
 	seen := map[string]bool{} // jobs a board listed this run
 
-	// What an adapter is told about the company's active jobs, and where a
-	// board read through its search answers (model.KnownPostings).
-	knownPostings := func(c *state.Company) *model.KnownPostings {
-		var links, ids []string
-		for _, j := range jobsByCompany[c.ID] {
-			if truthy(j.Value("is_active")) {
-				links = append(links, j.ApplyURL)
-				ids = append(ids, j.ExternalJobID)
-			}
-		}
-		return model.NewKnownPostings(links, ids...)
-	}
-	read := func(ctx context.Context, c *state.Company, known *model.KnownPostings) (res fetched) {
-		defer func() {
-			if p := recover(); p != nil {
-				res = fetched{err: fmt.Errorf("%v", p)}
-			}
-		}()
-		ctx, requests := fetch.CountRequests(model.WithKnownPostings(ctx, known))
-		defer logCompany(opts.CompanyLog, c.Slug, c.ATS, requests, time.Now())
-		tokens := append([]string{c.BoardToken}, extraBoards[c.Slug]...)
-		raw, expired, err := FetchCompanyBoards(ctx, c.ATS, tokens, opts.Fetch)
-		return fetched{raw, expired, err}
-	}
-	ahead, stopAhead := readAhead(ctx, toFetch, knownPostings, read)
-	defer stopAhead()
-
 	for i := 0; i < len(toFetch); i += Concurrency {
 		chunk := toFetch[i:min(i+Concurrency, len(toFetch))]
 		results := make([]fetched, len(chunk))
+		// What each adapter is told about the company's active jobs, and
+		// where a board read through its search answers (model.KnownPostings).
 		known := make([]*model.KnownPostings, len(chunk))
+		for k, c := range chunk {
+			var links, ids []string
+			for _, j := range jobsByCompany[c.ID] {
+				if truthy(j.Value("is_active")) {
+					links = append(links, j.ApplyURL)
+					ids = append(ids, j.ExternalJobID)
+				}
+			}
+			known[k] = model.NewKnownPostings(links, ids...)
+		}
 		var wg sync.WaitGroup
 		for k, c := range chunk {
-			if a := ahead[c.ID]; a != nil {
-				known[k] = a.known
-				wg.Go(func() {
-					<-a.done
-					results[k] = a.res
-				})
-				continue
-			}
-			known[k] = knownPostings(c)
-			wg.Go(func() { results[k] = read(ctx, c, known[k]) })
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() {
+					if p := recover(); p != nil {
+						results[k] = fetched{err: fmt.Errorf("%v", p)}
+					}
+				}()
+				ctx, requests := fetch.CountRequests(model.WithKnownPostings(ctx, known[k]))
+				defer logCompany(opts.CompanyLog, c.Slug, c.ATS, requests, time.Now())
+				tokens := append([]string{c.BoardToken}, extraBoards[c.Slug]...)
+				raw, expired, err := FetchCompanyBoards(ctx, c.ATS, tokens, opts.Fetch)
+				results[k] = fetched{raw, expired, err}
+			}()
 		}
 		wg.Wait()
 

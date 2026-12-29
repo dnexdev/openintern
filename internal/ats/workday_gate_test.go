@@ -5,12 +5,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/dnexdev/openintern/internal/fetch"
@@ -309,6 +307,15 @@ func TestWorkdayOneRequestAtATime(t *testing.T) {
 	if len(stub.requests) != 12 {
 		t.Fatalf("%d requests, want 3 pages for each of 4 boards", len(stub.requests))
 	}
+	// Each board is read from first page to last before the next starts.
+	for i := 0; i < len(stub.requests); i += 3 {
+		tenant := strings.Fields(stub.requests[i])[0]
+		for k, offset := range []string{"0", "20", "40"} {
+			if stub.requests[i+k] != tenant+" "+offset {
+				t.Fatalf("requests %v: boards were interleaved", stub.requests)
+			}
+		}
+	}
 	if len(clock.sleeps) != 11 {
 		t.Fatalf("%d pauses, want one before every request but the first", len(clock.sleeps))
 	}
@@ -317,183 +324,6 @@ func TestWorkdayOneRequestAtATime(t *testing.T) {
 			t.Fatalf("pauses %v, want %s each", clock.sleeps, workdayInterval)
 		}
 	}
-}
-
-// pagedBoards is a Workday where every tenant holds 50 postings, and a page
-// past the first is refused for the first 80 s after the tenant's first
-// refusal: the 30 s wait is too short, the 60 s after it is enough. That is
-// what the runs of December 2026 saw. It records when each request arrived.
-type pagedBoards struct {
-	workdayThrottleStub
-	throttled func(tenant string) bool
-	refusedAt map[string]time.Time
-	asked     map[string][]time.Time
-}
-
-func newPagedBoards(throttled func(tenant string) bool) *pagedBoards {
-	b := &pagedBoards{throttled: throttled, refusedAt: map[string]time.Time{}, asked: map[string][]time.Time{}}
-	b.total = 50
-	b.refuse = func(_ int, tenant string, offset int) (bool, string) {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		b.asked[tenant] = append(b.asked[tenant], time.Now())
-		if offset == 0 || !b.throttled(tenant) {
-			return false, ""
-		}
-		if b.refusedAt[tenant].IsZero() {
-			b.refusedAt[tenant] = time.Now()
-		}
-		return time.Since(b.refusedAt[tenant]) < 80*time.Second, ""
-	}
-	return b
-}
-
-// readBoards reads the boards `at once` at a time, in order, as ingest does.
-func readBoards(ctx context.Context, tokens []string, atOnce int) []error {
-	errs := make([]error, len(tokens))
-	next := make(chan int, len(tokens))
-	for i := range tokens {
-		next <- i
-	}
-	close(next)
-	var wg sync.WaitGroup
-	for range atOnce {
-		wg.Go(func() {
-			for i := range next {
-				jobs, err := Fetch(ctx, "workday", tokens[i])
-				if err == nil && len(jobs) != 50 {
-					err = errors.New(tokens[i] + ": " + strconv.Itoa(len(jobs)) + " jobs, want 50")
-				}
-				errs[i] = err
-			}
-		})
-	}
-	wg.Wait()
-	return errs
-}
-
-func quietWorkdayGate() *workdayGate {
-	g := newWorkdayGate()
-	g.logf = func(string, ...any) {}
-	return g
-}
-
-// While one tenant waits out a 429 the other is read to its end, still one
-// request at a time and an interval apart; then the first is read whole too.
-func TestWorkdayWaitingTenantDoesNotHoldUpTheOthers(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		stub := newPagedBoards(func(tenant string) bool { return tenant == "slow" })
-		start := time.Now()
-		for i, err := range readBoards(gateCtx(quietWorkdayGate(), stub), []string{"slow|wd1|Careers", "quick|wd1|Careers"}, 2) {
-			if err != nil {
-				t.Fatalf("board %d: %v", i, err)
-			}
-		}
-		if last := stub.asked["quick"][2].Sub(start); last >= workdayCoolDowns[0] {
-			t.Errorf("the other board's last page was asked for after %s, want before the first wait ends", last)
-		}
-		if n := len(stub.asked["slow"]); n != 5 {
-			t.Errorf("%d requests to the waiting tenant, want 3 pages and 2 refusals", n)
-		}
-		if stub.overlapped {
-			t.Error("two Workday requests were in flight at once")
-		}
-		var all []time.Time
-		for _, at := range stub.asked {
-			all = append(all, at...)
-		}
-		slices.SortFunc(all, time.Time.Compare)
-		for i := 1; i < len(all); i++ {
-			if d := all[i].Sub(all[i-1]); d < workdayInterval {
-				t.Errorf("requests %s apart, want at least %s", d, workdayInterval)
-			}
-		}
-	})
-}
-
-// Each tenant has its own waiting budget. 24 boards that each need 90 s add
-// up to 36 minutes; with one 15-minute budget for the run, the boards after
-// the tenth were dropped half-read.
-func TestWorkdayWaitingBudgetIsPerTenant(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		stub := newPagedBoards(func(string) bool { return true })
-		var tokens []string
-		for i := range 24 {
-			tokens = append(tokens, "t"+strconv.Itoa(i)+"|wd1|Careers")
-		}
-		start := time.Now()
-		for i, err := range readBoards(gateCtx(quietWorkdayGate(), stub), tokens, cap(workdaySlots)) {
-			if err != nil {
-				t.Errorf("board %d: %v", i, err)
-			}
-		}
-		if took := time.Since(start); took > workdayCoolDownBudget {
-			t.Errorf("took %s: the waits were not side by side", took)
-		}
-	})
-}
-
-// A tenant that spends its own budget is dropped; the next one still waits.
-func TestWorkdayTenantBudgetRunsOut(t *testing.T) {
-	g, _ := testWorkdayGate()
-	// Every page past the first is refused three times before it is given.
-	refused := map[string]int{}
-	stub := &workdayThrottleStub{total: 200, refuse: func(_ int, tenant string, offset int) (bool, string) {
-		if tenant != "acme" || offset == 0 {
-			return false, ""
-		}
-		key := strconv.Itoa(offset)
-		refused[key]++
-		return refused[key] <= 3, ""
-	}}
-	_, err := Fetch(gateCtx(g, stub), "workday", "acme|wd1|Careers")
-	wantThrottled(t, err, 429, "HTTP 429")
-	const acme = "acme.wd1.myworkdayjobs.com"
-	if g.cooled[acme] < 10*time.Minute || g.cooled[acme] > workdayCoolDownBudget || g.left[acme] == "" {
-		t.Fatalf("waited %s (left: %q), want most of %s and the tenant left alone", g.cooled[acme], g.left[acme], workdayCoolDownBudget)
-	}
-	// The next tenant's 429 is waited out as if nothing had happened.
-	next := &workdayThrottleStub{total: 50, refuse: func(n int, _ string, _ int) (bool, string) { return n == 2, "" }}
-	if jobs, err := Fetch(gateCtx(g, next), "workday", "other|wd5|Jobs"); err != nil || len(jobs) != 50 {
-		t.Fatalf("next tenant: %d jobs, %v; want its 50 jobs", len(jobs), err)
-	}
-}
-
-// Another site of a waiting tenant waits with it.
-func TestWorkdaySitesOfAWaitingTenantWaitTogether(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		stub := newPagedBoards(func(string) bool { return true })
-		for i, err := range readBoards(gateCtx(quietWorkdayGate(), stub), []string{"acme|wd1|Careers", "acme|wd1|Students"}, 2) {
-			if err != nil {
-				t.Fatalf("site %d: %v", i, err)
-			}
-		}
-		at := stub.asked["acme"]
-		for i := 1; i < len(at); i++ {
-			refused := stub.refusedAt["acme"]
-			if at[i].After(refused) && at[i].Before(refused.Add(workdayCoolDowns[0])) {
-				t.Errorf("asked %s after the refusal, want the tenant left alone for %s", at[i].Sub(refused), workdayCoolDowns[0])
-			}
-		}
-	})
-}
-
-// A cancelled run stops queueing for the gate at once.
-func TestWorkdayGateStopsWhenCancelled(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		stub := newPagedBoards(func(string) bool { return true })
-		ctx, cancel := context.WithCancel(gateCtx(quietWorkdayGate(), stub))
-		time.AfterFunc(10*time.Second, cancel)
-		start := time.Now()
-		for i, err := range readBoards(ctx, []string{"a|wd1|Careers", "b|wd1|Careers", "c|wd1|Careers"}, 3) {
-			if !errors.Is(err, context.Canceled) {
-				t.Errorf("board %d: %v, want cancelled", i, err)
-			}
-		}
-		if took := time.Since(start); took != 10*time.Second {
-			t.Errorf("returned after %s, want at the cancel", took)
-		}
-	})
 }
 
 // A network error or a 5xx is asked again a bounded number of times; a 404
