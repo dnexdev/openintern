@@ -28,6 +28,9 @@ import (
 //   - A tenant that answers 429 part-way through a board is waited out and
 //     the same page is asked for again, so the pages already read are kept.
 //     If it keeps refusing, the board fails and the tenant is left alone.
+//     Nothing else is asked of Workday during the wait: after a minute's
+//     wait 51 of 75 refused pages were answered that way, and 3 of 15 in the
+//     one run that kept reading other boards meanwhile (#107, reverted).
 //
 // Failed boards retire nothing (CONTRIBUTING.md). When many tenants in a row
 // refuse their first request, the gate closes: it is the client Workday is
@@ -43,8 +46,10 @@ const (
 	// Retry-After beyond it fails the board instead.
 	workdayMaxCoolDown = 5 * time.Minute
 	// workdayCoolDownBudget is all the waiting on 429s one run may do.
-	// Past it, a 429 part-way through a board fails the board at once.
-	workdayCoolDownBudget = 15 * time.Minute
+	// Past it, a 429 part-way through a board fails the board at once. At 15
+	// minutes the first few boards to be refused used it up, and 84 boards
+	// in 14 runs of December 2026 were dropped half-read.
+	workdayCoolDownBudget = 45 * time.Minute
 	// workdayRefusedInARow closes the gate: this many tenants in a row
 	// answered 429 to their first request. The longest streak of throttled
 	// boards in the December 2026 runs was 19, on a run where other boards
@@ -61,8 +66,9 @@ const (
 
 // workdayCoolDowns are the waits after the first, second, ... 429 in a row
 // from a tenant that had been answering. A longer Retry-After replaces the
-// wait. One more 429 after the last wait fails the board.
-var workdayCoolDowns = []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute}
+// wait. One more 429 after the last wait fails the board. There is no shorter
+// first wait: asked again after 30 s, a tenant refused every time (79 of 79).
+var workdayCoolDowns = []time.Duration{90 * time.Second, 2 * time.Minute, 4 * time.Minute}
 
 type workdayGate struct {
 	// mu is held for a whole request and for every wait, so Workday sees

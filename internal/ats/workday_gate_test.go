@@ -137,12 +137,12 @@ func TestWorkdayWaitsOutThrottledPage(t *testing.T) {
 // A Retry-After longer than the cool-down is the wait.
 func TestWorkdayHonoursRetryAfter(t *testing.T) {
 	g, clock := testWorkdayGate()
-	stub := &workdayThrottleStub{total: 25, refuse: func(n int, _ string, _ int) (bool, string) { return n == 2, "90" }}
+	stub := &workdayThrottleStub{total: 25, refuse: func(n int, _ string, _ int) (bool, string) { return n == 2, "150" }}
 	if _, err := Fetch(gateCtx(g, stub), "workday", "acme|wd1|Careers"); err != nil {
 		t.Fatal(err)
 	}
-	if len(clock.sleeps) != 2 || clock.sleeps[1] != 90*time.Second {
-		t.Fatalf("sleeps %v, want the pause and then 90s", clock.sleeps)
+	if len(clock.sleeps) != 2 || clock.sleeps[1] != 150*time.Second {
+		t.Fatalf("sleeps %v, want the pause and then 150s", clock.sleeps)
 	}
 }
 
@@ -209,6 +209,47 @@ func TestWorkdayBoardFailsAfterRepeatedRefusals(t *testing.T) {
 	jobs, err := Fetch(ctx, "workday", "other|wd5|Jobs")
 	if err != nil || len(jobs) != 50 {
 		t.Fatalf("next board: %d jobs, %v; want its 50 jobs", len(jobs), err)
+	}
+}
+
+// One run waits for many boards: 20 that each refuse a page for 80 s are all
+// read, and nothing is asked of Workday during a wait. The waiting still ends
+// at the budget: a run where every board is refused drops the later ones.
+func TestWorkdayWaitsForManyBoards(t *testing.T) {
+	for _, tc := range []struct{ boards, wantRead int }{
+		{20, 20},
+		{40, int(workdayCoolDownBudget / workdayCoolDowns[0])},
+	} {
+		g, clock := testWorkdayGate()
+		refusedAt := map[string]time.Time{}
+		stub := &workdayThrottleStub{total: 50, refuse: func(_ int, tenant string, offset int) (bool, string) {
+			if offset == 0 {
+				return false, ""
+			}
+			if refusedAt[tenant].IsZero() {
+				refusedAt[tenant] = clock.now()
+			}
+			return clock.now().Sub(refusedAt[tenant]) < 80*time.Second, ""
+		}}
+		ctx := gateCtx(g, stub)
+		read := 0
+		for i := range tc.boards {
+			if _, err := Fetch(ctx, "workday", "t"+strconv.Itoa(i)+"|wd1|Careers"); err == nil {
+				read++
+			} else {
+				wantThrottled(t, err, 429, "HTTP 429")
+			}
+		}
+		if read != tc.wantRead {
+			t.Errorf("%d of %d boards read, want %d", read, tc.boards, tc.wantRead)
+		}
+		// One refusal per board that was read: the first wait is enough.
+		if want := 4*read + 2*(tc.boards-read); len(stub.requests) != want {
+			t.Errorf("%d requests for %d boards, want %d", len(stub.requests), tc.boards, want)
+		}
+		if g.cooled > workdayCoolDownBudget {
+			t.Errorf("waited %s, want at most %s", g.cooled, workdayCoolDownBudget)
+		}
 	}
 }
 
