@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/dnexdev/openintern/internal/fetch"
@@ -28,6 +27,11 @@ import (
 //   - A tenant that answers 429 part-way through a board is waited out and
 //     the same page is asked for again, so the pages already read are kept.
 //     If it keeps refusing, the board fails and the tenant is left alone.
+//     Only that tenant waits; the others are asked in the meantime. When
+//     every wait stopped the whole gate and came out of one budget, boards
+//     early in the alphabet spent it and 84 boards in 14 runs of December
+//     2026 were dropped half-read, though a tenant that was waited out
+//     nearly always answered again.
 //
 // Failed boards retire nothing (CONTRIBUTING.md). When many tenants in a row
 // refuse their first request, the gate closes: it is the client Workday is
@@ -36,14 +40,14 @@ const (
 	// workdayInterval is the pause between a Workday response and the next
 	// Workday request, to any tenant.
 	workdayInterval = time.Second
-	// After a 429 part-way through a board the pause is this for the rest
-	// of the run.
+	// After a 429 part-way through a board the pause between requests, to
+	// any tenant, is this for the rest of the run.
 	workdayMaxInterval = 2 * time.Second
-	// workdayMaxCoolDown is the longest single wait the gate sits out. A
+	// workdayMaxCoolDown is the longest single wait for a tenant. A
 	// Retry-After beyond it fails the board instead.
 	workdayMaxCoolDown = 5 * time.Minute
-	// workdayCoolDownBudget is all the waiting on 429s one run may do.
-	// Past it, a 429 part-way through a board fails the board at once.
+	// workdayCoolDownBudget is all the waiting on 429s one run may do for
+	// one tenant. Past it, the tenant's next 429 fails the board at once.
 	workdayCoolDownBudget = 15 * time.Minute
 	// workdayRefusedInARow closes the gate: this many tenants in a row
 	// answered 429 to their first request. The longest streak of throttled
@@ -65,13 +69,18 @@ const (
 var workdayCoolDowns = []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute}
 
 type workdayGate struct {
-	// mu is held for a whole request and for every wait, so Workday sees
-	// one request at a time however many boards and details are in flight.
-	mu       sync.Mutex
+	// turn holds a value for a whole request and for the pause before it,
+	// so Workday sees one request at a time however many boards are in
+	// flight. It is free while a tenant waits out a 429. It guards the
+	// fields below; a channel, so a cancelled run stops queueing for it.
+	turn     chan struct{}
 	interval time.Duration
 	next     time.Time // no request before this
 	started  time.Time // first request of the run
-	cooled   time.Duration
+	// ready is when a tenant that answered 429 may be asked again; cooled
+	// is all the waiting done for it.
+	ready  map[string]time.Time
+	cooled map[string]time.Duration
 	// answered are the tenant hosts that have answered in this run; left
 	// are the ones left alone for the rest of it, with the reason.
 	answered map[string]bool
@@ -87,7 +96,10 @@ type workdayGate struct {
 
 func newWorkdayGate() *workdayGate {
 	return &workdayGate{
+		turn:     make(chan struct{}, 1),
 		interval: workdayInterval,
+		ready:    map[string]time.Time{},
+		cooled:   map[string]time.Duration{},
 		answered: map[string]bool{},
 		left:     map[string]string{},
 		refusals: map[string]int{},
@@ -138,23 +150,45 @@ func workdayNotAsked(why, rawURL string) error {
 }
 
 func (g *workdayGate) do(ctx context.Context, rawURL string, call func() (any, error)) (any, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	tenant := workdayTenant(rawURL)
 	networkTries := 0
+	for {
+		wait, v, err := g.ask(ctx, tenant, rawURL, &networkTries, call)
+		if wait <= 0 {
+			return v, err
+		}
+		if err := g.sleep(ctx, wait); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// ask sends one request when its turn comes, and again after a network
+// error. A wait above zero means nothing is decided yet: the tenant is
+// waiting out a 429, and the caller asks again after that long.
+func (g *workdayGate) ask(ctx context.Context, tenant, rawURL string, networkTries *int, call func() (any, error)) (wait time.Duration, v any, err error) {
+	select {
+	case g.turn <- struct{}{}:
+		defer func() { <-g.turn }()
+	case <-ctx.Done():
+		return 0, nil, ctx.Err()
+	}
 	for {
 		if g.closed == "" && !g.started.IsZero() && g.now().Sub(g.started) > workdayRunBudget {
 			g.close("this run's time for Workday ran out")
 		}
 		if g.closed != "" {
-			return nil, workdayNotAsked(g.closed, rawURL)
+			return 0, nil, workdayNotAsked(g.closed, rawURL)
 		}
 		if why := g.left[tenant]; why != "" {
-			return nil, workdayNotAsked(why, rawURL)
+			return 0, nil, workdayNotAsked(why, rawURL)
+		}
+		if d := g.ready[tenant].Sub(g.now()); d > 0 {
+			return d, nil, nil
 		}
 		if d := g.next.Sub(g.now()); d > 0 {
 			if err := g.sleep(ctx, d); err != nil {
-				return nil, err
+				return 0, nil, err
 			}
 		}
 		if g.started.IsZero() {
@@ -166,11 +200,11 @@ func (g *workdayGate) do(ctx context.Context, rawURL string, call func() (any, e
 			g.answered[tenant] = true
 			g.refusals[tenant] = 0
 			g.streak = 0
-			return v, nil
+			return 0, v, nil
 		}
 		var f *fetch.Failure
 		if !errors.As(err, &f) {
-			return nil, err
+			return 0, nil, err
 		}
 		switch {
 		case f.Kind == fetch.KindThrottled && !g.answered[tenant]:
@@ -179,18 +213,19 @@ func (g *workdayGate) do(ctx context.Context, rawURL string, call func() (any, e
 			if g.streak >= workdayRefusedInARow {
 				g.close(fmt.Sprintf("%d Workday tenants in a row answered 429 to their first request", g.streak))
 			}
-			return nil, err
+			return 0, nil, err
 		case f.Kind == fetch.KindThrottled:
 			wait, ok := g.coolDown(tenant, f.RetryAfter)
 			if !ok {
-				return nil, err
+				return 0, nil, err
 			}
-			g.logf("429 for %s (Retry-After %s); waiting %s, then %s between requests", rawURL, f.RetryAfter, wait, g.interval)
-			g.next = g.now().Add(wait)
-		case (f.Kind == fetch.KindNetwork || f.Status >= 500) && networkTries < workdayNetworkRetries:
-			networkTries++
+			g.logf("429 for %s (Retry-After %s); asking it again in %s, others meanwhile, %s between requests", rawURL, f.RetryAfter, wait, g.interval)
+			g.next = g.now().Add(g.interval)
+			g.ready[tenant] = g.now().Add(wait)
+		case (f.Kind == fetch.KindNetwork || f.Status >= 500) && *networkTries < workdayNetworkRetries:
+			*networkTries++
 		default:
-			return nil, err
+			return 0, nil, err
 		}
 	}
 }
@@ -211,11 +246,11 @@ func (g *workdayGate) coolDown(tenant string, retryAfter time.Duration) (wait ti
 		g.leave(tenant, fmt.Sprintf("asked for a wait of %s", retryAfter), retryAfter)
 		return 0, false
 	}
-	if g.cooled+wait > workdayCoolDownBudget {
-		g.leave(tenant, fmt.Sprintf("answered 429 after this run had waited %s on Workday", g.cooled), retryAfter)
+	if g.cooled[tenant]+wait > workdayCoolDownBudget {
+		g.leave(tenant, fmt.Sprintf("answered 429 after this run had waited %s for it", g.cooled[tenant]), retryAfter)
 		return 0, false
 	}
-	g.cooled += wait
+	g.cooled[tenant] += wait
 	return wait, true
 }
 
