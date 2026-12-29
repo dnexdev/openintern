@@ -2518,8 +2518,9 @@ companies:
   - name: NXP Semiconductors
     slug: nxp-semiconductors
     ats: workday
-    board_token: nxp|wd3|careers
-    careers_url: https://nxp.wd3.myworkdayjobs.com/careers
+    # 2026-12-29: moved from wd3, which answers 422; nxp.myworkdayjobs.com is an alias of the wd116 host
+    board_token: nxp|wd116|careers
+    careers_url: https://nxp.wd116.myworkdayjobs.com/careers
     website_url: https://www.nxp.com
     active: true
   - name: Palo Alto Networks
