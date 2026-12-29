@@ -95,10 +95,13 @@ job no run has seen for 14 days.
 ### Concurrency / retries
 
 Ingest fetches companies in chunks of 8 (`Concurrency`) with a wait-group;
-state upserts run **sequentially** after each chunk completes. No shared
-mutable job map is written from goroutines. HTTP fetch retries (3 attempts,
-backoff on 429/5xx/network) stay inside one company's fetch and do not
-interleave state writes.
+state upserts run **sequentially** after each chunk completes. With
+`OPENINTERN_ASK_AGAIN=1` a throttled Workday company goes to the end of the
+queue instead of failing, at most twice, and is asked again 40 minutes later
+or more; only its last answer is applied and recorded, so a run is still one
+run record per company. No shared mutable job map is written from goroutines.
+HTTP fetch retries (3 attempts, backoff on 429/5xx/network) stay inside one
+company's fetch and do not interleave state writes.
 
 ### Reachable sharp edges
 

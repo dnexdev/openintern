@@ -248,10 +248,13 @@ type Options struct {
 	// sends no probes; jobs already retired for a dead link stay retired
 	// either way while their board lists the same link.
 	ApplyProbe *ApplyProbeOptions
-	// CompanyLog, when set, gets one line per fetched company once its
-	// boards are read (company_log.go). It is a log only: nothing in it
+	// CompanyLog, when set, gets one line per fetched company each time its
+	// boards are asked (company_log.go). It is a log only: nothing in it
 	// reaches the state or the summary.
 	CompanyLog io.Writer
+	// AskAgain, when set, gives Workday companies that were throttled more
+	// tries later in the run (ask_again.go). nil asks each company once.
+	AskAgain *AskAgainOptions
 }
 
 // SyncRegistry copies the registry into the state: registry companies become
@@ -476,8 +479,21 @@ func Run(ctx context.Context, st *state.State, opts Options) (Summary, error) {
 	check := reg.CheckApplyURL
 	seen := map[string]bool{} // jobs a board listed this run
 
-	for i := 0; i < len(toFetch); i += Concurrency {
-		chunk := toFetch[i:min(i+Concurrency, len(toFetch))]
+	sum.Companies = len(toFetch)
+	again := newAskAgain(opts.AskAgain, opts.CompanyLog)
+	// Companies to ask again join the end of toFetch and make up the next
+	// round; a chunk never holds companies of two rounds.
+	for i, round := 0, len(toFetch); i < len(toFetch); {
+		if i == round {
+			round = len(toFetch)
+			again.startRound(round - i)
+		}
+		chunk := toFetch[i:min(i+Concurrency, round)]
+		i += len(chunk)
+		mayAsk, err := again.wait(ctx, chunk)
+		if err != nil {
+			return sum, err
+		}
 		results := make([]fetched, len(chunk))
 		// What each adapter is told about the company's active jobs, and
 		// where a board read through its search answers (model.KnownPostings).
@@ -494,6 +510,10 @@ func Run(ctx context.Context, st *state.State, opts Options) (Summary, error) {
 		}
 		var wg sync.WaitGroup
 		for k, c := range chunk {
+			if !mayAsk {
+				results[k] = again.last[c.ID]
+				continue
+			}
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -514,6 +534,10 @@ func Run(ctx context.Context, st *state.State, opts Options) (Summary, error) {
 		for k, company := range chunk {
 			res := results[k]
 			prior := history[company.ID]
+			if mayAsk && again.later(company, res) {
+				toFetch = append(toFetch, company)
+				continue
+			}
 			if res.err != nil {
 				message := res.err.Error()
 				sum.Failures = append(sum.Failures, Failure{company.Slug, message})
@@ -664,7 +688,6 @@ func Run(ctx context.Context, st *state.State, opts Options) (Summary, error) {
 		sum.FunnelTotals.TechPass += f.TechPass
 		sum.FunnelTotals.Upserted += f.Upserted
 	}
-	sum.Companies = len(toFetch)
 	sum.LastSeenSweepSkipped = skipSweep
 	sum.Shadow = []ShadowResult{}
 	if opts.Shadow != nil {

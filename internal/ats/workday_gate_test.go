@@ -407,3 +407,85 @@ func TestWorkdayRunBudget(t *testing.T) {
 		t.Fatalf("requests %v, want only the first board's", stub.requests)
 	}
 }
+
+// A tenant left alone is asked again once it has been for the gap, and left
+// alone again at one more 429. One that asked for a longer wait is not asked.
+func TestWorkdayAskAgain(t *testing.T) {
+	const gap = 40 * time.Minute
+	g, clock := testWorkdayGate()
+	stub := &workdayThrottleStub{total: 5, refuse: func(n int, tenant string, _ int) (bool, string) {
+		return n <= 3, map[bool]string{true: "3000"}[tenant == "long"]
+	}}
+	ctx := gateCtx(g, stub)
+	ask := func(tenant string) error {
+		_, err := Fetch(ctx, "workday", tenant+"|wd1|Careers")
+		return err
+	}
+	wantThrottled(t, ask("acme"), 429, "HTTP 429")
+	refused := clock.now()
+	wantThrottled(t, ask("long"), 429, "HTTP 429")
+
+	if !g.askAgain(refused.Add(gap-time.Second), gap) {
+		t.Fatal("the run may not ask Workday again")
+	}
+	wantThrottled(t, ask("acme"), 0, "not asked")
+	clock.sleep(ctx, gap)
+	g.askAgain(clock.now(), gap)
+	wantThrottled(t, ask("acme"), 429, "HTTP 429")
+	wantThrottled(t, ask("acme"), 0, "not asked")
+	clock.sleep(ctx, gap)
+	g.askAgain(clock.now(), gap)
+	if err := ask("acme"); err != nil {
+		t.Fatal(err)
+	}
+	wantThrottled(t, ask("long"), 0, "not asked")
+	if want := "acme 0,long 0,acme 0,acme 0"; strings.Join(stub.requests, ",") != want {
+		t.Fatalf("requests %v, want %s", stub.requests, want)
+	}
+	if g.askAgain(g.started.Add(workdayRunBudget+time.Second), gap) {
+		t.Fatal("asking again after the run's time for Workday")
+	}
+}
+
+// A tenant left alone part-way through a board starts afresh when it is asked
+// again: a 429 to its first request is not waited out.
+func TestWorkdayAskAgainStartsAfresh(t *testing.T) {
+	const gap = 40 * time.Minute
+	g, clock := testWorkdayGate()
+	stub := &workdayThrottleStub{total: 50, refuse: func(n int, _ string, _ int) (bool, string) { return n > 1, "" }}
+	ctx := gateCtx(g, stub)
+	_, err := Fetch(ctx, "workday", "acme|wd1|Careers")
+	wantThrottled(t, err, 429, "HTTP 429")
+	asked, waited := len(stub.requests), g.cooled
+	clock.sleep(ctx, gap)
+	g.askAgain(clock.now(), gap)
+	_, err = Fetch(ctx, "workday", "acme|wd1|Careers")
+	wantThrottled(t, err, 429, "HTTP 429")
+	if len(stub.requests) != asked+1 || g.cooled != waited {
+		t.Fatalf("%d more requests and %s more waiting, want one and none", len(stub.requests)-asked, g.cooled-waited)
+	}
+}
+
+// Rows of refusals are longer among tenants that have refused before, so the
+// gate closes at twice the row when asking again. Closed, it stays closed.
+func TestWorkdayAskAgainStopsWhenEveryBoardRefuses(t *testing.T) {
+	const gap = 20 * time.Minute // three rounds stay within the run's time
+	g, clock := testWorkdayGate()
+	stub := &workdayThrottleStub{total: 5, refuse: func(int, string, int) (bool, string) { return true, "" }}
+	ctx := gateCtx(g, stub)
+	for round := range 3 {
+		if round > 0 && !g.askAgain(clock.now(), gap) {
+			t.Fatalf("round %d: the run may not ask Workday again", round)
+		}
+		for i := range workdayRefusedInARow - 1 {
+			Fetch(ctx, "workday", "t"+strconv.Itoa(i)+"|wd1|Careers")
+		}
+		clock.sleep(ctx, gap)
+	}
+	if want := 2 * workdayRefusedInARow; len(stub.requests) != want {
+		t.Fatalf("%d requests, want %d", len(stub.requests), want)
+	}
+	if g.askAgain(clock.now(), gap) {
+		t.Fatal("a closed gate let the run ask again")
+	}
+}

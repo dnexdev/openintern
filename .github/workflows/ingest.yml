@@ -58,6 +58,9 @@ jobs:
           # Check apply links of listed jobs (honest HEAD/GET, capped, paced)
           # and retire jobs whose link stays dead; see docs/STATE-MACHINES.md §16.
           OPENINTERN_APPLY_PROBE: "1"
+          # Ask Workday boards that answered 429 twice more, at least 40
+          # minutes apart. The run then takes up to about two hours.
+          OPENINTERN_ASK_AGAIN: "1"
           OPENINTERN_DIGEST_PATH: ${{ runner.temp }}/ingest-digest.md
         run: |
           state="$RUNNER_TEMP/state"
