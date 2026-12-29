@@ -123,9 +123,10 @@ Every Workday request goes through one gate (`internal/ats/workday_gate.go`):
 one request at a time, a second apart. Workday answers 429 per tenant site. A
 tenant that refuses its first request of a run is asked once and left alone
 for that run; the other boards are still read. A 429 part-way through a board
-is waited out (30s to 4 min, or the Retry-After) before the same page is asked
-for again. Only when 25 tenants in a row refuse does the run stop asking
-Workday. The run log has a `[workday]` line for every refusal and wait.
+is waited out (90s to 4 min, or the Retry-After) before the same page is asked
+for again; nothing else is asked of Workday meanwhile, and a run waits at most
+45 minutes in all. Only when 25 tenants in a row refuse does the run stop
+asking Workday. The run log has a `[workday]` line for every refusal and wait.
 
 A Workday board is read through its own search, one request per kind of
 title (`intern`, `co-op`, `coop`, `apprentice`), because a board holds
