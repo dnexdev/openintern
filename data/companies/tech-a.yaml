@@ -201,6 +201,8 @@ companies:
     ats: greenhouse
     board_token: coursera
     website_url: https://www.coursera.org
+    # 2026-12-28: Greenhouse board removed; careers.coursera.com lists no jobs and says Coursera and Udemy are now one company
+    active: false
   - name: Khan Academy
     slug: khan-academy
     ats: greenhouse
