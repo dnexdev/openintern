@@ -121,11 +121,14 @@ nothing.
 
 Every Workday request goes through one gate (`internal/ats/workday_gate.go`):
 one request at a time, a second apart. Workday answers 429 per tenant site. A
-tenant that refuses its first request of a run is asked once and left alone
-for that run; the other boards are still read. A 429 part-way through a board
-is waited out (90s to 4 min, or the Retry-After) before the same page is asked
-for again; nothing else is asked of Workday meanwhile, and a run waits at most
-45 minutes in all. Only when 25 tenants in a row refuse does the run stop
+tenant that refuses its first request is left alone and the other boards are
+still read. With `OPENINTERN_ASK_AGAIN=1` (the Ingest workflow sets it) a
+throttled board is asked again at least 40 minutes later, at most twice a run
+(`internal/ingest/ask_again.go`), and not at all once the run has been at
+Workday for two hours. A 429 part-way through a board is waited out (90s to 4
+min, or the Retry-After) before the same page is asked for again; nothing else
+is asked of Workday meanwhile, and a run waits at most 45 minutes in all. Only
+when 25 tenants in a row refuse (50 when asking again) does the run stop
 asking Workday. The run log has a `[workday]` line for every refusal and wait.
 
 A Workday board is read through its own search, one request per kind of

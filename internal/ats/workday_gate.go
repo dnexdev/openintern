@@ -22,15 +22,20 @@ import (
 // still refusing 7.5 minutes later (run 581). So a 429 is that board's
 // answer and the others are still asked:
 //
-//   - A tenant that answers 429 before it has answered anything in this run
-//     is left alone for the rest of the run. Its boards fail as throttled
-//     after that one request; waiting does not help.
+//   - A tenant that answers 429 before it has answered anything is left
+//     alone. Its boards fail as throttled after that one request; waiting a
+//     few minutes does not help.
 //   - A tenant that answers 429 part-way through a board is waited out and
 //     the same page is asked for again, so the pages already read are kept.
 //     If it keeps refusing, the board fails and the tenant is left alone.
 //     Nothing else is asked of Workday during the wait: after a minute's
 //     wait 51 of 75 refused pages were answered that way, and 3 of 15 in the
 //     one run that kept reading other boards meanwhile (#107, reverted).
+//
+// A run may ask a tenant it left alone again much later (askAgain). In
+// December 2026 a board that had failed was read at the next ask 23% of the
+// time a day later, and as often in the one pair of runs 40 minutes apart (11
+// of 47).
 //
 // Failed boards retire nothing (CONTRIBUTING.md). When many tenants in a row
 // refuse their first request, the gate closes: it is the client Workday is
@@ -55,10 +60,14 @@ const (
 	// boards in the December 2026 runs was 19, on a run where other boards
 	// still answered.
 	workdayRefusedInARow = 25
+	// workdayRefusedAgainInARow is the limit once tenants are asked again.
+	// Those have all refused before, so long rows are ordinary: 22 among
+	// the boards that had failed one run earlier, in the same runs.
+	workdayRefusedAgainInARow = 2 * workdayRefusedInARow
 	// workdayRunBudget is how long after its first Workday request a run may
 	// keep asking Workday. The Ingest job is cancelled at 180 minutes and
-	// would publish nothing; this leaves room for the other boards.
-	workdayRunBudget = 100 * time.Minute
+	// would publish nothing; this leaves room for the rest of the run.
+	workdayRunBudget = 120 * time.Minute
 	// workdayNetworkRetries is how often a request is repeated after a
 	// network error or a 5xx.
 	workdayNetworkRetries = 2
@@ -79,11 +88,12 @@ type workdayGate struct {
 	started  time.Time // first request of the run
 	cooled   time.Duration
 	// answered are the tenant hosts that have answered in this run; left
-	// are the ones left alone for the rest of it, with the reason.
+	// are the ones left alone.
 	answered map[string]bool
-	left     map[string]string
+	left     map[string]leftTenant
 	refusals map[string]int // 429s in a row from a tenant that had answered
 	streak   int            // tenants in a row that refused their first request
+	again    bool           // tenants are being asked again
 	closed   string         // why the run asks Workday nothing more; "" while open
 
 	now   func() time.Time
@@ -91,11 +101,18 @@ type workdayGate struct {
 	logf  func(format string, args ...any)
 }
 
+// leftTenant is a tenant the gate asks nothing of.
+type leftTenant struct {
+	why        string
+	since      time.Time
+	retryAfter time.Duration // the wait it asked for, if any
+}
+
 func newWorkdayGate() *workdayGate {
 	return &workdayGate{
 		interval: workdayInterval,
 		answered: map[string]bool{},
-		left:     map[string]string{},
+		left:     map[string]leftTenant{},
 		refusals: map[string]int{},
 		now:      time.Now,
 		sleep:    pause,
@@ -155,8 +172,8 @@ func (g *workdayGate) do(ctx context.Context, rawURL string, call func() (any, e
 		if g.closed != "" {
 			return nil, workdayNotAsked(g.closed, rawURL)
 		}
-		if why := g.left[tenant]; why != "" {
-			return nil, workdayNotAsked(why, rawURL)
+		if l, ok := g.left[tenant]; ok {
+			return nil, workdayNotAsked(l.why, rawURL)
 		}
 		if d := g.next.Sub(g.now()); d > 0 {
 			if err := g.sleep(ctx, d); err != nil {
@@ -180,9 +197,13 @@ func (g *workdayGate) do(ctx context.Context, rawURL string, call func() (any, e
 		}
 		switch {
 		case f.Kind == fetch.KindThrottled && !g.answered[tenant]:
-			g.leave(tenant, "answered 429 to its first request of this run", f.RetryAfter)
+			g.leave(tenant, "answered 429 to its first request", f.RetryAfter)
 			g.streak++
-			if g.streak >= workdayRefusedInARow {
+			limit := workdayRefusedInARow
+			if g.again {
+				limit = workdayRefusedAgainInARow
+			}
+			if g.streak >= limit {
 				g.close(fmt.Sprintf("%d Workday tenants in a row answered 429 to their first request", g.streak))
 			}
 			return nil, err
@@ -203,7 +224,7 @@ func (g *workdayGate) do(ctx context.Context, rawURL string, call func() (any, e
 
 // coolDown counts one more 429 from a tenant that had been answering and
 // returns how long to wait before asking it again. ok is false when the
-// tenant is left alone for the rest of the run instead.
+// tenant is left alone instead.
 func (g *workdayGate) coolDown(tenant string, retryAfter time.Duration) (wait time.Duration, ok bool) {
 	g.refusals[tenant]++
 	g.interval = min(2*g.interval, workdayMaxInterval)
@@ -225,11 +246,37 @@ func (g *workdayGate) coolDown(tenant string, retryAfter time.Duration) (wait ti
 	return wait, true
 }
 
-// leave stops asking one tenant for the rest of the run.
+// leave stops asking one tenant, for the rest of the run unless askAgain
+// lets it back in.
 func (g *workdayGate) leave(tenant, why string, retryAfter time.Duration) {
-	g.left[tenant] = tenant + " " + why
-	g.logf("%s %s (Retry-After %s); not asking it again this run", tenant, why, retryAfter)
+	g.left[tenant] = leftTenant{tenant + " " + why, g.now(), retryAfter}
+	g.logf("%s %s (Retry-After %s); leaving it alone", tenant, why, retryAfter)
 }
+
+// askAgain reports whether the run may still ask Workday at the time at. If
+// so, the tenants that will have been left alone for gap by then may be asked
+// again as if for the first time: one more 429 and they are left alone again.
+// One whose Retry-After was longer than gap is not asked again. A closed gate
+// stays closed, and the budgets go on counting.
+func (g *workdayGate) askAgain(at time.Time, gap time.Duration) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed != "" || (!g.started.IsZero() && at.Sub(g.started) > workdayRunBudget) {
+		return false
+	}
+	g.again = true
+	for tenant, l := range g.left {
+		if l.retryAfter <= gap && at.Sub(l.since) >= gap {
+			delete(g.left, tenant)
+			delete(g.answered, tenant)
+			delete(g.refusals, tenant)
+		}
+	}
+	return true
+}
+
+// WorkdayAskAgain is askAgain for this process's ingest run.
+func WorkdayAskAgain(at time.Time, gap time.Duration) bool { return workdayRunGate.askAgain(at, gap) }
 
 func (g *workdayGate) close(why string) {
 	g.closed = why

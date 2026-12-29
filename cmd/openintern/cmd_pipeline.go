@@ -137,6 +137,12 @@ func runIngest(args []string) error {
 		}
 		opts.ApplyProbe = &ingest.ApplyProbeOptions{Probe: applycheck.Probe, Approved: approved}
 	}
+	// OPENINTERN_ASK_AGAIN=1 asks throttled Workday boards twice more, 40
+	// minutes apart, which can make a run two hours long; the Ingest workflow
+	// sets it.
+	if strings.TrimSpace(os.Getenv("OPENINTERN_ASK_AGAIN")) == "1" {
+		opts.AskAgain = &ingest.AskAgainOptions{Times: 2, Gap: 40 * time.Minute, Allow: ats.WorkdayAskAgain}
+	}
 	summary, err := ingest.Run(context.Background(), st, opts)
 	if err != nil {
 		return err
