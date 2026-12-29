@@ -429,9 +429,8 @@ func fetchWorkday(ctx context.Context, token string) ([]model.NormalizedJob, err
 	if !ok {
 		return nil, errorf("Invalid workday board_token (want tenant|wdN|site): %s", token)
 	}
-	// Workday rate-limits per client across all tenants, so one board is read
-	// at a time however many companies ingest runs in parallel, and every
-	// request goes through the gate (workday_gate.go), which paces them.
+	// Every request goes through the gate (workday_gate.go): one at a time to
+	// all of Workday, however many boards are being read.
 	select {
 	case workdaySlots <- struct{}{}:
 	case <-ctx.Done():
@@ -547,10 +546,10 @@ func fetchWorkday(ctx context.Context, token string) ([]model.NormalizedJob, err
 	return out, nil
 }
 
-// workdaySlots bounds how many Workday boards are fetched at once: one, so a
-// board is read from its first page to its last detail before the next
-// starts, and a closed gate cuts off as few half-read boards as it can.
-var workdaySlots = make(chan struct{}, 1)
+// workdaySlots bounds how many Workday boards are part-way read at once. More
+// than one, so a board waiting out a 429 does not keep the others from being
+// read; few, so a closed gate cuts off few half-read boards.
+var workdaySlots = make(chan struct{}, 8)
 
 // jsTotal turns a JSON total into an integer bound for `offset < total`.
 func jsTotal(n float64) int {
